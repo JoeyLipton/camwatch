@@ -38,6 +38,12 @@ jobs:
         with:
           version: "2026.2.2"
           install-go: false
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+      - name: Man page
+        run: |
+          command -v groff >/dev/null || sudo apt-get install -y --no-install-recommends groff-base
+          groff -man -ww -z doc/camwatch.1
 
   test:
     name: Test (Go ${{ matrix.go }})

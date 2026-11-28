@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" width="1280" height="640" viewBox="0 0 1280 640">
+  <style>
+    .mono { font-family: "Noto Sans Mono", "DejaVu Sans Mono", monospace; white-space: pre; }
+    .sans { font-family: "Noto Sans", "DejaVu Sans", sans-serif; white-space: pre; }
+    .fa { font-family: "FontAwesome"; }
+  </style>
+  <defs>
+    <clipPath id="panel"><rect x="80" y="382" width="1120" height="176" rx="14"/></clipPath>
+    <linearGradient id="desk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b0e14"/>
+      <stop offset="1" stop-color="#242c3c"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="640" fill="#0a0e13"/>
+
+  <text class="mono" x="80" y="112" font-size="28" fill="#6f7f92">JoeyLipton /</text>
+  <text class="mono" x="74" y="222" font-size="112" font-weight="700" fill="#e6edf3" letter-spacing="-3">camwatch</text>
+
+  <g class="mono" font-size="24">
+    <rect x="862" y="82" width="92" height="44" rx="22" fill="#111821" stroke="#233041" stroke-width="1.5"/>
+    <circle cx="890" cy="104" r="8" fill="#00add8"/>
+    <text x="908" y="112" fill="#c9d4df">Go</text>
+    <rect x="970" y="82" width="230" height="44" rx="22" fill="#111821" stroke="#233041" stroke-width="1.5"/>
+    <text x="1085" y="112" fill="#c9d4df" text-anchor="middle">PipeWire · i3</text>
+  </g>
+
+  <g class="sans" font-size="34" fill="#9fb0c2">
+    <text x="80" y="292">A camera and microphone light for your status bar,</text>
+    <text x="80" y="340">naming the process the moment it starts.</text>
+  </g>
+
+  <g clip-path="url(#panel)">
+    <!-- the desktop -->
+    <rect x="80" y="382" width="1120" height="176" fill="url(#desk)"/>
+
+    <!-- a terminal -->
+    <rect x="104" y="400" width="640" height="100" rx="8" fill="#06090d" stroke="#233041" stroke-width="1.5"/>
+    <g class="mono" font-size="18">
+      <text x="124" y="428"><tspan fill="#5ee28f">$</tspan><tspan fill="#c9d4df"> camwatch list</tspan></text>
+      <text x="124" y="456"><tspan fill="#e53935">camera</tspan><tspan fill="#8796a8">  4121  </tspan><tspan fill="#c9d4df">zoom     </tspan><tspan fill="#8796a8">/dev/video0</tspan></text>
+      <text x="124" y="484"><tspan fill="#ffa726">mic   </tspan><tspan fill="#8796a8">  5493  </tspan><tspan fill="#c9d4df">firefox  </tspan><tspan fill="#8796a8">pipewire (Digital Mic)</tspan></text>
+    </g>
+
+    <!-- a notification -->
+    <rect x="884" y="400" width="296" height="100" rx="7" fill="#28143c" stroke="#7f3fbf" stroke-width="1.5"/>
+    <text class="fa" x="904" y="458" font-size="22" fill="#b49acb">&#xf03d;</text>
+    <text class="sans" x="944" y="440" font-size="20" font-weight="700" fill="#ffffff">Camera on</text>
+    <text class="sans" x="944" y="470" font-size="18" fill="#e0d6ea">zoom · pid 4121</text>
+
+    <!-- the bar -->
+    <rect x="80" y="516" width="1120" height="42" fill="#000000"/>
+    <rect x="80" y="516" width="34" height="42" fill="#b0b5bd" stroke="#8b8b8b"/>
+    <text class="sans" x="97" y="544" font-size="20" fill="#383c4a" text-anchor="middle">1</text>
+    <rect x="114" y="516" width="34" height="42" fill="#383c4a"/>
+    <text class="sans" x="131" y="544" font-size="20" fill="#b0b5bd" text-anchor="middle">2</text>
+    <text class="sans" x="1180" y="544" font-size="20" text-anchor="end"><tspan fill="#e53935"><tspan class="fa">&#xf03d;</tspan> zoom</tspan>   <tspan fill="#ffa726"><tspan class="fa">&#xf130;</tspan> firefox</tspan>     <tspan fill="#ffffff"><tspan class="fa">&#xf028;</tspan> 45%     <tspan class="fa">&#xf240;</tspan> 87%     Sat Nov 28  9:41 AM</tspan></text>
+  </g>
+  <rect x="80.75" y="382.75" width="1118.5" height="174.5" rx="13.5" fill="none" stroke="#18212b" stroke-width="1.5"/>
+
+  <path d="M90 597 q13 -14 26 0 q-13 14 -26 0 z" fill="none" stroke="#5ee28f" stroke-width="2.2" stroke-linejoin="round"/>
+  <circle cx="103" cy="597" r="4" fill="#5ee28f"/>
+  <text class="sans" x="128" y="605" font-size="24" fill="#c9d4df">Names come from the kernel, so apps can't fake them</text>
+  <text class="mono" x="1200" y="605" font-size="20" fill="#6f7f92" text-anchor="end">static binary · MIT</text>
+</svg>

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0 (unreleased)
+
+- The menu is as tall as its rows, instead of the rofi theme's default
+  height.
+- A process's details only list its user when it isn't you.
+- With `-v`, `list`, `status` and `menu` say why PipeWire couldn't be
+  reached, when it can't.
+- A man page, `camwatch(1)`. It's in the release archives, and
+  `make install` installs it.
+- `packaging/arch/PKGBUILD` builds an Arch package from a checkout.
+- The README has a demo and screenshots, recorded from a real run by
+  `scripts/screenshots.sh`.
+
 ## 0.1.0 (2026-11-28)
 
 The first release.
