@@ -143,12 +143,18 @@ const pwTimeout = 2 * time.Second
 // Snapshot returns who is using the camera and microphone right now. It
 // cannot see hidden holders: that takes the open/close history only
 // `watch` keeps.
-func Snapshot(ctx context.Context) []User {
+//
+// logf, when not nil, hears why PipeWire could not be asked, in which case
+// its daemons are listed as themselves.
+func Snapshot(ctx context.Context, logf func(string, ...any)) []User {
 	devices := dev.Discover()
 	holders := proc.Holders(Rdevs(devices))
 	qctx, cancel := context.WithTimeout(ctx, pwTimeout)
 	defer cancel()
 	streams, err := pw.Query(qctx, pw.SocketPath())
+	if err != nil && logf != nil {
+		logf("pipewire: %v", err)
+	}
 	return newCollector().collect(devices, holders, streams, err == nil, nil)
 }
 

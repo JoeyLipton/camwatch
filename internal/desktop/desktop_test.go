@@ -31,7 +31,7 @@ func TestPick(t *testing.T) {
 		t.Errorf("rofi stdin = %q", stdin)
 	}
 	args, _ := os.ReadFile(filepath.Join(dir, "args"))
-	for _, want := range []string{"-dmenu", "-no-custom", "-format\ni\n", "-p\ncamwatch\n"} {
+	for _, want := range []string{"-dmenu", "-no-custom", "-format\ni\n", "-l\n3\n", "-p\ncamwatch\n"} {
 		if !strings.Contains(string(args), want) {
 			t.Errorf("rofi args %q lack %q", args, want)
 		}

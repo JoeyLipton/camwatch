@@ -92,6 +92,9 @@ func Notify(n Notification) {
 	}
 }
 
+// maxLines caps the menu height; rofi scrolls beyond it.
+const maxLines = 15
+
 // ErrCancelled is returned by Pick when the menu is dismissed.
 var ErrCancelled = errors.New("cancelled")
 
@@ -103,7 +106,9 @@ func Pick(prompt, mesg string, rows []string) (int, error) {
 	if err != nil {
 		return -1, errors.New("rofi is not installed")
 	}
-	args := []string{"-dmenu", "-i", "-no-custom", "-format", "i", "-p", prompt}
+	// -l sizes the menu to its rows instead of the theme's default height.
+	lines := strconv.Itoa(min(max(len(rows), 1), maxLines))
+	args := []string{"-dmenu", "-i", "-no-custom", "-format", "i", "-l", lines, "-p", prompt}
 	if mesg != "" {
 		args = append(args, "-mesg", mesg)
 	}

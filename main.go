@@ -93,13 +93,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "version":
 		fmt.Fprintln(stdout, versionString())
 	case "list":
-		err = cmdList(ctx, stdout, o.json)
+		err = cmdList(ctx, stdout, o.json, logf)
 	case "status":
-		fmt.Fprintln(stdout, watch.Line(watch.Snapshot(ctx), o.plain))
+		fmt.Fprintln(stdout, watch.Line(watch.Snapshot(ctx, logf), o.plain))
 	case "watch":
 		err = cmdWatch(ctx, stdout, o, logf)
 	case "menu":
-		err = cmdMenu(ctx)
+		err = cmdMenu(ctx, logf)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "camwatch: %v\n", err)
@@ -168,8 +168,8 @@ type listEntry struct {
 	Hidden   bool   `json:"hidden,omitempty"`
 }
 
-func cmdList(ctx context.Context, w io.Writer, asJSON bool) error {
-	users := watch.Snapshot(ctx)
+func cmdList(ctx context.Context, w io.Writer, asJSON bool, logf func(string, ...any)) error {
+	users := watch.Snapshot(ctx, logf)
 	if asJSON {
 		entries := make([]listEntry, 0, len(users))
 		for _, u := range users {
@@ -236,8 +236,8 @@ func cmdWatch(ctx context.Context, w io.Writer, o options, logf func(string, ...
 
 // cmdMenu is the rofi menu: users, then one user's details, then a
 // confirmation before anything is signalled.
-func cmdMenu(ctx context.Context) error {
-	users := watch.Snapshot(ctx)
+func cmdMenu(ctx context.Context, logf func(string, ...any)) error {
+	users := watch.Snapshot(ctx, logf)
 	if len(users) == 0 {
 		desktop.Notify(desktop.Notification{
 			Summary: "Camera and microphone idle", Icon: "camera-web", Urgency: "low",
@@ -279,7 +279,8 @@ func details(u watch.User) (back bool, err error) {
 	}
 	add("exe", u.Proc.Exe)
 	add("command", u.Proc.Cmdline)
-	if u.Proc.PID > 0 {
+	// Only worth a line when the process is not yours.
+	if u.Proc.PID > 0 && u.Proc.UID != os.Getuid() {
 		add("user", userName(u.Proc.UID))
 	}
 	terminate := -1
