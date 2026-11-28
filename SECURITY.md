@@ -1,24 +1,28 @@
-# Security policy
+# Security
 
-camwatch tells you who is using your camera and microphone, so a way to use
-either without camwatch noticing, or to make it name the wrong process, is
-a security problem. So is anything that lets the menu signal a process it
-shouldn't. Reports are very welcome.
+camwatch tells you who is using your camera, microphone and screen. So if
+you find a way to use them without camwatch noticing, or a way to make it
+show the wrong program, that's a security problem. The same goes for
+anything that tricks the menu into stopping the wrong program. I'd really
+like to hear about it.
 
-## Reporting a vulnerability
+## Reporting a problem
 
-Please report security issues privately through
+Please report it privately through
 [GitHub's private vulnerability reporting](https://github.com/JoeyLipton/camwatch/security/advisories/new)
-rather than in a public issue. Include the camwatch version
-(`camwatch --version`), your distribution and PipeWire version
-(`pipewire --version`), and how to reproduce the problem.
+instead of opening a public issue. It helps to include:
 
-Known limits are listed under "Limitations" in the README; a way around
-them that is easier than it looks there is still worth reporting.
+- the output of `camwatch --version`
+- your distribution and PipeWire version (`pipewire --version`)
+- how to make it happen
 
-You can expect an acknowledgement within a week. Fixes are released as a new
-version and described in [CHANGELOG.md](CHANGELOG.md).
+The README lists the known limits under "Limits". If you find an easier
+way around one of them than the README suggests, that's worth reporting
+too.
+
+I'll reply within a week. Fixes go out in a new release and are listed in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Supported versions
 
-Security fixes go into the latest release only.
+Only the latest release gets security fixes.

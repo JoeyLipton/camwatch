@@ -23,7 +23,7 @@ camera, microphone or desktop.
 
 - Keep a change focused on one thing, and explain what it fixes or adds.
 - Add a test. PipeWire behaviour can almost always be reproduced against
-  the fake server; extend it if it lacks something.
+  the fake server. Extend it if it lacks something.
 - Prefer what the kernel says over what a program says about itself, and
   never offer to signal a process whose id a program reported itself.
 - Anything that reaches the bar, rofi or a notification goes through

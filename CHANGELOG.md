@@ -1,57 +1,53 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+- The menu now works with fuzzel, wofi and dmenu, not just rofi. camwatch
+  uses the first one it finds, or the one you pick with `menu = ...` in the
+  config file.
+- New `camwatch check` command. It shows your settings and which running
+  programs each expect rule matches, so you can see why something counts
+  as unexpected.
+- The README, man page and help text are rewritten in plainer language.
+
 ## 0.2.0 (2026-11-28)
 
-- **Security:** a PulseAudio program could pass itself off as another one.
-  0.1.0 believed a claimed pid and program name whenever that pid ran that
-  program, so anything recording the microphone could claim to be your
-  running Firefox and be shown, verified, as "firefox". Claims are now
-  checked against the kernel's list of connections to the PulseAudio
-  socket: the named process must hold one, and no more clients may make the
-  claim than it holds. Impostors are marked "self-reported", and the menu
-  shows no details of the process they named.
-- PulseAudio programs in a Flatpak sandbox are now recognised, by mapping
-  their pid back through their pid namespace.
-- Expect rules in `~/.config/camwatch/config`: list the programs you expect
-  to use the camera, microphone or screen, and anything else gets an urgent
-  notification ("Unexpected microphone use") that stays until dismissed. A
-  bare name only matches a program installed system-wide; a full path
-  matches that executable. `notify = unexpected` keeps only those alerts.
-- An access log, `~/.local/state/camwatch/access.log`, records every start
-  and stop; `camwatch log` prints it.
-- Screen sharing through PipeWire, as on Wayland, shows in blue. A screencast
-  used to be counted as the camera.
-- `--format polybar` and `--format waybar` (JSON, with CSS classes). `--plain`
-  is now short for `--format plain`.
-- With a broken config file, `watch` says so in the bar instead of exiting
-  silently.
-- The menu is as tall as its rows, instead of the rofi theme's default
-  height, and a process's details only list its user when it isn't you.
-- With `-v`, `list`, `status` and `menu` say why PipeWire couldn't be
-  reached, when it can't.
-- A man page, `camwatch(1)`. It's in the release archives, and
-  `make install` installs it.
-- `packaging/arch/PKGBUILD` builds an Arch package from a checkout.
-- Release archives, and the binaries in them, come with a signed build
-  provenance attestation: `gh attestation verify <file> -R JoeyLipton/camwatch`.
-- The README has a demo and screenshots, recorded from a real run by
-  `scripts/screenshots.sh`.
+- **Security fix.** In 0.1.0, a program using the mic through PulseAudio
+  could pretend to be another program, like your Firefox, and camwatch
+  believed it. Now camwatch asks the kernel which programs are really
+  connected to PulseAudio and checks the claim. A program that pretends is
+  marked "self-reported", and the menu won't show the other program's
+  details or offer to stop it.
+- Apps in a Flatpak sandbox are now recognised properly.
+- You can list the programs you expect in `~/.config/camwatch/config`.
+  Anything else gets an urgent notification that stays up until you close
+  it. With `notify = unexpected` you only get those.
+- A log of every start and stop, in `~/.local/state/camwatch/access.log`.
+  `camwatch log` shows it.
+- Screen sharing through PipeWire, like on Wayland, now shows up in blue.
+  Before, it was counted as the camera.
+- New formats for polybar and waybar: `--format polybar` and
+  `--format waybar`.
+- If the config file has a mistake, the bar says so instead of going blank.
+- The menu is only as tall as it needs to be, and it no longer shows your
+  own username.
+- `-v` now explains why camwatch couldn't reach PipeWire.
+- A man page, so `man camwatch` works.
+- A PKGBUILD for building an Arch package.
+- Release downloads are signed by GitHub, so you can check them with
+  `gh attestation verify`.
+- Screenshots and a demo in the README.
 
 ## 0.1.0 (2026-11-28)
 
 The first release.
 
-- `camwatch watch` is a status-bar light for i3blocks (`interval=persist`).
-  It is hidden while the camera and microphone are idle and shows the
-  process using them the moment that changes, with a desktop notification.
-  Clicking it opens the menu.
-- `camwatch menu` shows in rofi who is using what, with details, and can
-  terminate a process after a confirmation.
-- `camwatch list [--json]` and `camwatch status [--plain]` for scripts and
-  other bars.
-- Direct V4L2 and ALSA users are found through inotify and `/proc`,
-  PipeWire capture streams through a built-in client for PipeWire's native
-  protocol, and device holders camwatch cannot see (root, other users) by
-  counting opens and closes.
-- Static binaries for x86_64 and ARM64 (aarch64) Linux are attached to the
-  release.
+- `camwatch watch` puts a light in your i3blocks bar. It's hidden when
+  nothing is in use and shows the program's name when the camera or mic is
+  on. It also sends a notification, and clicking it opens a menu.
+- `camwatch menu` shows what's using what in rofi, and can stop a program
+  after asking first.
+- `camwatch list` and `camwatch status` for scripts and other bars.
+- It finds programs that use the camera or mic directly, and apps that go
+  through PipeWire.
+- Downloads for x86_64 and ARM64 Linux.

@@ -4,98 +4,83 @@
 [![Release](https://img.shields.io/github/v/release/JoeyLipton/camwatch?sort=semver)](https://github.com/JoeyLipton/camwatch/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/JoeyLipton/camwatch)](LICENSE)
 
-Know when your camera, microphone or screen is being used, and by which
+See when your camera, microphone or screen is being used, and by which
 program.
 
-Phones and macOS put a dot on the screen while the camera or microphone is
-live. Linux window managers show nothing. camwatch puts that light in your
-status bar, names the process behind it, tells you the moment anything
-starts or stops, and can alert you when it's a program you didn't expect.
+Phones and Macs show a little dot when the camera or mic is on. Linux
+window managers like i3 show nothing, so I made camwatch. It puts a light
+in your status bar with the name of the program, sends a notification when
+something starts or stops, and can warn you when it's a program you didn't
+expect.
 
-It's a single static binary with no dependencies, and needs no particular
-init system or desktop. It was built for i3 with i3blocks, speaks polybar's
-and waybar's formats too, and never opens the camera or microphone itself.
+It's one small program with nothing else to install. I built it for i3 and
+i3blocks, but it works with polybar, waybar and most other bars too. It
+never opens your camera or mic itself.
 
-![A browser joins a call: a red camera and an orange microphone light up in i3bar with the process name, and two notifications say so. When the call ends, both go away.](docs/demo.gif)
+![A browser joins a call: a red camera and an orange microphone light up in the bar with the program's name, and two notifications pop up. When the call ends, both go away.](docs/demo.gif)
 
-<sub>A browser joins a call: the camera and microphone light up in i3bar,
-named, and dunst says so. When the call ends, both go away. Real
-recordings, made by <code>scripts/screenshots.sh</code>.</sub>
+<sub>A browser joins a call, and the camera and mic light up in the bar.
+These are real recordings, made with <code>scripts/screenshots.sh</code>.</sub>
 
 <p>
-  <img src="docs/menu.png" alt="camwatch menu: who is using the camera and the microphone" width="49%">
-  <img src="docs/menu-details.png" alt="One user's details, with the option to terminate it" width="49%">
+  <img src="docs/menu.png" alt="The menu, listing what is using the camera and the mic" width="49%">
+  <img src="docs/menu-details.png" alt="The details of one program, with an option to stop it" width="49%">
 </p>
 
-## Features
+## What it does
 
-- **A light in your bar.** Invisible while nothing is live; a red camera,
-  an orange microphone or a blue screen, each with the process name, the
-  moment that changes. For i3blocks, polybar and waybar.
-- **Notifications** when a program starts or stops using the camera,
-  microphone or screen.
-- **Alerts for the unexpected.** List the programs you expect (your browser,
-  your video calls); anything else gets an urgent notification that stays
-  until you dismiss it.
-- **An access log** of every start and stop, so you can see what used your
-  microphone while you were away.
-- **Screen sharing** through PipeWire, as on Wayland, shows up too.
-- **A menu** (rofi) showing who is using what, the executable and command
-  line, and a terminate option behind a confirmation.
-- **Sees through PipeWire.** Programs that reach the camera or microphone
-  through PipeWire show up under their own name, not as "pipewire".
-  Recording what your speakers play doesn't count as using the microphone.
-- **Names you can trust.** Names come from the kernel, not from what a
-  program says about itself. A program that claims to be another one is
-  caught and marked. A process camwatch can't see, such as one running as
-  root, still lights the bar, as `?`.
-- **Nothing polled.** camwatch waits on the kernel and PipeWire and uses no
-  CPU between events.
-- **Scriptable**: `camwatch list --json`.
+- **A light in your bar.** It's hidden when nothing is in use. When
+  something is, you see a red camera, an orange mic or a blue screen, with
+  the program's name next to it.
+- **Notifications** when a program starts or stops using the camera, mic
+  or screen.
+- **Warnings for programs you didn't expect.** Tell camwatch which programs
+  you're fine with, like your browser. Anything else gets an urgent
+  notification that stays up until you close it.
+- **A log** of everything that used your camera, mic or screen, and when.
+- **A menu** with the details of each program and a button to stop it.
+  It uses rofi, fuzzel, wofi or dmenu, whichever you have.
+- **Names you can trust.** camwatch asks the kernel who is really using a
+  device instead of believing what programs say about themselves. A
+  program pretending to be another one gets caught.
 
 ## Installing
 
-Prebuilt static binaries for x86_64 and ARM64 are attached to each
-[GitHub release](https://github.com/JoeyLipton/camwatch/releases), with
-SHA-256 checksums. They run on any Linux, whatever its libc:
+Download the file for your computer from the
+[latest release](https://github.com/JoeyLipton/camwatch/releases/latest)
+(`x86_64` for most PCs, `aarch64` for ARM machines like a Raspberry Pi):
 
 ```sh
 version=v0.2.0
-arch=x86_64   # or aarch64
+arch=x86_64
 name="camwatch-${version}-${arch}-linux"
 curl -LO "https://github.com/JoeyLipton/camwatch/releases/download/${version}/${name}.tar.gz"
-curl -LO "https://github.com/JoeyLipton/camwatch/releases/download/${version}/${name}.tar.gz.sha256"
-sha256sum --check "${name}.tar.gz.sha256"
 tar -xzf "${name}.tar.gz"
 install -Dm755 "${name}/camwatch" ~/.local/bin/camwatch
 install -Dm644 "${name}/camwatch.1" ~/.local/share/man/man1/camwatch.1
 ```
 
-From 0.2.0 on, each archive and the binary in it carry a signed build
-provenance attestation, which proves they were built by this repository's
-release workflow from the tagged source:
+Each download comes with a checksum file, and is signed by GitHub, so you
+can check it's the real thing with
+`gh attestation verify "${name}.tar.gz" -R JoeyLipton/camwatch`.
 
-```sh
-gh attestation verify "${name}.tar.gz" -R JoeyLipton/camwatch
-```
-
-To build from source (Go 1.22 or newer):
+To build it yourself, you need Go 1.22 or newer:
 
 ```sh
 git clone https://github.com/JoeyLipton/camwatch.git
 cd camwatch
-make install          # builds and installs camwatch and its man page to ~/.local
+make install   # installs to ~/.local
 ```
 
-On Arch, `packaging/arch/PKGBUILD` builds a package from your checkout:
+On Arch, you can also build a package with
 `cd packaging/arch && makepkg -si`.
 
-## Setting up your bar
+## Adding it to your bar
 
 ### i3blocks
 
-Add a block to your i3blocks config, at the top so it appears at the left
-edge of your status line, where it moves nothing else:
+Put this at the top of your i3blocks config, so the light shows up at the
+left edge of your bar without pushing anything around:
 
 ```ini
 [camwatch]
@@ -103,17 +88,16 @@ command=~/.local/bin/camwatch watch
 interval=persist
 ```
 
-Then restart i3 (`$mod+Shift+r`). The block stays empty until something
-uses the camera, microphone or screen. Clicking it opens the menu. To open
-the menu from the keyboard too:
+Restart i3 with `$mod+Shift+r`. Click the light to open the menu. If you
+also want a key for the menu, add this to your i3 config:
 
 ```
 bindsym $mod+Shift+v exec --no-startup-id ~/.local/bin/camwatch menu
 ```
 
-The glyphs come from FontAwesome 4 (or a Nerd Font), and the colours need
-pango markup (`markup=pango` in i3blocks). Without them, use
-`camwatch watch --plain`, which prints `[CAM] zoom [MIC] firefox +1`.
+The icons need the FontAwesome font, and the colours need `markup=pango`
+in your i3blocks config. If you'd rather not, use `camwatch watch --plain`,
+which shows plain text like `[CAM] zoom [MIC] firefox`.
 
 ### polybar
 
@@ -125,7 +109,7 @@ tail = true
 click-left = ~/.local/bin/camwatch menu &
 ```
 
-One of the bar's fonts needs the FontAwesome glyphs, for example
+One of your bar's fonts needs the FontAwesome icons, for example
 `font-1 = "FontAwesome:size=10"`.
 
 ### waybar
@@ -138,62 +122,73 @@ One of the bar's fonts needs the FontAwesome glyphs, for example
 }
 ```
 
-The module is hidden while nothing is live. It gets the classes `camera`,
-`mic` and `screen` for what is in use, and `unexpected` or `hidden` when
-something should catch your eye:
+You can style it with the classes `camera`, `mic`, `screen`, `unexpected`
+and `hidden`, for example:
 
 ```css
 #custom-camwatch.unexpected { background: #e53935; color: #ffffff; }
 ```
 
-The menu needs a rofi that runs on Wayland (rofi 2.0 or rofi-wayland).
+### Other bars
 
-### Anything else
+`camwatch watch --plain` prints a new line every time something changes,
+and an empty line when nothing is in use. Any bar that can show the output
+of a command should work.
 
-`camwatch watch --plain` prints a new line every time the state changes,
-and an empty line when everything is idle. Any bar that reads a command's
-output line by line can show it.
+## Settings
 
-**Requirements.** Linux, read access to the devices (`/dev/video*`, usually
-through the `video` group or your login seat, and `/dev/snd/*`), and
-optionally PipeWire, `notify-send` and `rofi`.
-
-## Rules and alerts
-
-Tell camwatch which programs you expect in `~/.config/camwatch/config`, and
-anything else stands out:
+Settings go in `~/.config/camwatch/config`. You don't need the file at all,
+but this is what it can hold:
 
 ```ini
-# Programs you expect to use the camera, microphone or screen.
+# Programs you're fine with. Anything else gets an urgent notification.
 expect = firefox chromium
+
+# You can also expect a program for just the camera, mic or screen.
 expect mic = discord
+
+# For programs in your home folder, like an AppImage, give the full path.
 expect camera = "/home/me/Apps/Zoom Workplace.AppImage"
 
 # Which notifications to send: all (the default), unexpected or none.
 notify = all
+
+# Where the log goes, or "off".
+log = ~/.local/state/camwatch/access.log
+
+# Which menu to use. By default camwatch uses the first one it finds of
+# rofi, fuzzel, wofi and dmenu.
+menu = fuzzel
 ```
 
-camwatch reads the file when it starts, so restart your bar after editing
-it. Expected programs get quiet notifications. Anything else gets a critical
-one, "Unexpected microphone use", which dunst and most notification daemons
-keep on screen until you dismiss it; with `notify = unexpected` those are
-the only ones you get.
+camwatch reads this when it starts, so restart your bar after you change it.
 
-Rules are only as good as the names they match, so they only match names
-the kernel vouches for:
+A plain name like `firefox` only counts for programs installed on the
+system, not ones in your home folder. That way a random program can't get
+a pass just by calling itself `firefox`. If a program you expect still
+shows up as unexpected, run `camwatch check`. It lists each rule and the
+running programs it matches:
 
-- A **bare name** such as `firefox` matches only a program installed
-  system-wide (a root-owned executable). A program in your home directory
-  can't pass itself off as one by being called `firefox`.
-- A **full path** matches exactly that executable, wherever it is: use it
-  for AppImages and things you built yourself.
-- A program whose identity can't be checked is never expected.
+```console
+$ camwatch check
+Config file: /home/me/.config/camwatch/config
 
-## The access log
+Notifications: all
+Access log:    /home/me/.local/state/camwatch/access.log
+Menu:          rofi (/usr/bin/rofi)
 
-`camwatch watch` writes a line for every start and stop to
-`~/.local/state/camwatch/access.log` (`$XDG_STATE_HOME`), readable only by
-you. `camwatch log` prints it:
+expect firefox (camera, mic and screen)
+  matches /usr/lib/firefox/firefox (20 processes)
+
+expect discord (mic)
+  nothing running matches it right now
+```
+
+## The log
+
+While it runs, camwatch writes a line to
+`~/.local/state/camwatch/access.log` every time something starts or stops.
+Only you can read it. `camwatch log` shows it:
 
 ```console
 $ camwatch log
@@ -202,133 +197,89 @@ $ camwatch log
 2026-11-28T16:47:01-05:00 off mic pw-record pid=379954 exe=/usr/bin/pw-cat via=pipewire source="Digital Microphone" trust=kernel expected=no
 ```
 
-It rotates to `access.log.1` at 1 MiB. With two bars running camwatch, only
-one writes. `log = off` turns it off, and `log = /some/path` moves it.
+When the log reaches 1 MB, it's moved to `access.log.1` and a new one
+starts.
 
-## Usage
-
-```
-camwatch [-v] [command] [options]
-```
+## Commands
 
 | Command | What it does |
 | --- | --- |
-| `list [--json]` | List the processes using the camera, microphone or screen (the default command). Prints nothing when idle. |
-| `status [--format F]` | Print the status line once. |
-| `watch [--format F] [--no-notify]` | Print the status line on every change, notify, and log. For a status bar. |
-| `menu` | Show who is using what in rofi; terminate a process after a confirmation. |
-| `log` | Print the access log. |
-| `version`, `help` | |
+| `camwatch` or `camwatch list` | Show what's using the camera, mic or screen right now. Add `--json` for JSON. |
+| `camwatch watch` | Keep running for your bar. Add `--format` for polybar or waybar, or `--no-notify` to turn off notifications. |
+| `camwatch status` | Print the bar line once. |
+| `camwatch menu` | Open the menu. |
+| `camwatch check` | Show your settings and what each rule matches. |
+| `camwatch log` | Show the log. |
 
-`--format` is `i3blocks` (pango markup, the default), `plain`, `polybar` or
-`waybar`; `--plain` is short for `--format plain`.
-
-`-v` logs every device open and close, and PipeWire's comings and goings,
-to stderr. `man camwatch` has the details.
-
-```console
-$ camwatch list
-KIND    PID    NAME      VIA
-camera  4121   zoom      /dev/video0
-mic     5493   firefox   pipewire (Digital Microphone)
-
-$ camwatch list --json | jq -r '.[] | "\(.kind) \(.name)"'
-camera zoom
-mic firefox
-```
-
-Exit status: `0` success, `1` error, `2` bad usage.
+Add `-v` to any of them to see what camwatch is doing. `man camwatch` has
+all the details.
 
 ## How it works
 
-Nothing is polled, and nothing depends on an init system.
+camwatch doesn't check things on a timer. It waits for the kernel to say a
+device was opened or closed, and for PipeWire to say something changed.
+Then it looks at which programs have the device open.
 
-1. **Devices.** inotify reports every open and close of the camera and
-   microphone device nodes (`/dev/video*` and `/dev/snd/pcm*c`), and of
-   devices being plugged in. Each event triggers a walk of `/proc/*/fd`.
-   Open files are matched by device number rather than by path, so a device
-   passed into a container under another name still counts.
-2. **PipeWire.** PipeWire opens the hardware on behalf of applications, so
-   `/proc` only shows `pipewire`. camwatch speaks PipeWire's native protocol
-   itself (no libpipewire, no `pw-dump`) and follows its graph. A recording
-   stream counts when it's running and fed by a camera, a microphone or a
-   screencast; recording what your speakers play doesn't count.
-3. **Hidden holders.** Opens and closes are also counted. If a device is
-   open but no process camwatch can see holds it (one running as root, or
-   as another user), the bar shows `?` and a critical notification is sent.
-   The count can only undercount, so it never invents a holder.
+Most apps don't open the camera or mic themselves. They go through
+PipeWire, the program that handles sound and video on most Linux desktops,
+so at first it looks like PipeWire is the one using everything. camwatch
+talks to PipeWire directly to find out which app is really behind it.
 
-## What the names mean
+## How it knows who's who
 
-camwatch believes the kernel over what a program says about itself:
+Programs can lie about their name. camwatch tries hard not to believe them:
 
-- **Programs using a device directly** are named from `/proc/<pid>/exe`,
-  which a process can't rewrite. Its argv[0] is used instead only when it
-  leads to the same file (`arecord` is a link to `aplay`), so a program
-  can't call itself "zoom" by setting argv[0].
-- **PipeWire clients** are named from the process id PipeWire read from the
-  socket, which comes from the kernel.
-- **PulseAudio clients**, through pipewire-pulse, only tell PipeWire the
-  process id and name they claim, and anything can claim to be Firefox.
-  camwatch asks the kernel which processes are connected to the PulseAudio
-  socket (`sock_diag`, no privileges needed). A claim holds only if the
-  named process is connected, runs the named program, and no more clients
-  make the claim than it has connections; a sandboxed (Flatpak) app's pid
-  is mapped back through its pid namespace. Anything else is marked
-  *self-reported*, and the menu never offers to terminate it.
-- **PipeWire's own daemons** are recognised by a root-owned executable, not
-  by name, so a process called `pipewire` can't hide among them.
-- **Terminate** checks that the process id still belongs to the same
-  process, and signals it through a pidfd, so a recycled id is never hit.
-- **Process names are cleaned** before they reach the bar, the menu or a
-  notification: control characters, bidi overrides and markup can't
-  inject lines or styling.
+- It names programs after the file they were started from, which a program
+  can't change.
+- For apps that use the mic through PulseAudio, the app tells PipeWire its
+  own name and process ID, and anything could claim to be Firefox. So
+  camwatch asks the kernel which programs are really connected, and checks
+  the claim against that. If the claim doesn't hold up, it's marked
+  "self-reported", and the menu won't offer to stop it.
+- If something has your camera or mic open but camwatch isn't allowed to
+  see what it is (because it runs as root or another user), the bar shows
+  a `?` and you get an urgent notification.
+- Program names are cleaned up before they're shown, so a program with a
+  strange name can't mess up your bar or the menu.
 
-## Limitations
+## Limits
 
-- A device opened and closed within about 20 ms (between two scans) isn't
-  reported. Real capture takes longer, but a single-frame grab might not.
-  Seeing who opened a device in the past needs fanotify, which needs root.
-- If a visible process already holds a device, a hidden one holding it
-  too isn't flagged. Neither is a hidden one that opened it before
-  camwatch started.
-- Every `/dev/video*` node counts as a camera, including nodes that don't
-  capture, such as v4l2loopback devices.
-- Screen sharing is seen when it goes through PipeWire, as it does on
-  Wayland. On X11 any program can read the screen without asking anyone,
-  and nothing can see that.
+- If a program opens and closes the camera or mic within a split second,
+  camwatch may miss it.
+- If a program camwatch can see already has a device open, a hidden one
+  using it at the same time won't be flagged.
+- Every `/dev/video` device counts as a camera, even virtual ones.
+- Screen sharing only shows up when it goes through PipeWire, which is how
+  it works on Wayland. On X11, any program can read your screen without
+  asking, and nothing can detect that.
 
-## Troubleshooting
+## If something's wrong
 
-- **The block never appears.** Run `camwatch -v watch` in a terminal and
-  use the camera or microphone: it logs what it sees. If that works, check
-  the block's `command=` path; i3 doesn't always have `~/.local/bin` on its
-  `PATH`.
-- **Squares or `<span` in the bar.** Install FontAwesome and set
+- **Nothing shows up in the bar.** Run `camwatch -v watch` in a terminal and
+  use your camera or mic. It prints what it sees. If that works, check the
+  path to camwatch in your bar's config.
+- **Squares or `<span` show up in the bar.** Install FontAwesome and turn on
   `markup=pango`, or use `--plain`.
-- **It shows `pipewire`.** camwatch couldn't reach the PipeWire socket, so
-  it can't tell which program is behind the daemon. `camwatch -v list`
-  says why.
-- **It shows `?`.** A process camwatch isn't allowed to inspect (root, or
-  another user) has the device open. `sudo fuser -v /dev/video0` names it.
-- **No notifications.** camwatch uses `notify-send`; a notification daemon
-  such as dunst must be running.
-- **A program you listed is still "not expected".** `camwatch list --json`
-  shows its `exe` and `trust`. A bare name only matches a root-owned
-  executable, so for anything in your home directory give the full path. A
-  `self-reported` program can't be matched at all.
+- **It says `pipewire` instead of an app's name.** camwatch couldn't reach
+  PipeWire. `camwatch -v list` says why.
+- **It shows a `?`.** Something camwatch can't look at, like a program
+  running as root, has the device open. `sudo fuser -v /dev/video0` shows
+  what it is.
+- **No notifications.** camwatch needs `notify-send` and a notification
+  daemon like dunst.
+- **A program you expect still counts as unexpected.** Run `camwatch check`.
 
-## Development
+## Working on camwatch
 
 ```sh
-make test               # race detector; PipeWire is played by a scripted fake server
-make live               # also talk to the running PipeWire daemon
-make lint               # gofmt, vet, staticcheck when installed
-scripts/screenshots.sh  # re-record docs/ in a throwaway X session (uses the real camera)
+make test               # run the tests (no camera or mic needed)
+make live               # also talk to your real PipeWire
+make lint               # check formatting and common mistakes
+scripts/screenshots.sh  # redo the images in docs/ (uses your real camera)
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) covers pull requests and releases;
-[SECURITY.md](SECURITY.md) covers reporting security issues privately.
+See [CONTRIBUTING.md](CONTRIBUTING.md) to help out, and
+[SECURITY.md](SECURITY.md) to report a security problem privately.
 
 ## License
 
