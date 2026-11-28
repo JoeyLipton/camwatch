@@ -1,18 +1,20 @@
 .TH CAMWATCH 1 "2026-11" "camwatch 0.2.0" "User Commands"
 .SH NAME
-camwatch \- show which process is using the camera or microphone
+camwatch \- show which process is using the camera, microphone or screen
 .SH SYNOPSIS
 .B camwatch
 .RB [ \-v ]
 .RI [ command " [" options ]]
 .SH DESCRIPTION
 .B camwatch
-reports which processes are using the camera and the microphone.
-It runs as a status-bar light that is empty while both are idle and names
+reports which processes are using the camera, the microphone, and the
+screen through PipeWire.
+It runs as a status-bar light that is empty while all are idle and names
 the process the moment one goes live, sends a desktop notification when
-that changes, and offers a
+that changes, keeps an access log, and offers a
 .BR rofi (1)
 menu for a closer look.
+Programs you expect can be listed, and anything else raises an alert.
 .PP
 It never opens a camera or microphone itself, and polls nothing: it waits
 for the kernel to report opens and closes of the device nodes, and for
@@ -20,17 +22,20 @@ PipeWire to report changes to its graph.
 .SH COMMANDS
 .TP
 .BR list " [" \-\-json ]
-List the processes using the camera or microphone: kind, process id, name
-and how the device is reached.
-Prints nothing when both are idle.
+List the processes using the camera, microphone or screen: kind, process
+id, name and how the device is reached.
+Prints nothing when all are idle.
 This is the default command.
 .TP
-.BR status " [" \-\-plain ]
+.BR status " [" \-\-format
+.IR format ]
 Print the status line once.
 .TP
-.BR watch " [" \-\-plain "] [" \-\-no\-notify ]
-Print the status line, then a new one every time it changes, and send a
-notification when the users of the camera or microphone change.
+.BR watch " [" \-\-format
+.IR format "] [" \fB\-\-no\-notify\fR ]
+Print the status line, then a new one every time it changes, send a
+notification when the users of the camera, microphone or screen change,
+and record every start and stop in the access log.
 Made for an
 .BR i3blocks (1)
 block with
@@ -49,6 +54,9 @@ the device, and offers to terminate it with SIGTERM after a confirmation.
 That offer is only made for processes whose id comes from the kernel and
 that belong to you.
 .TP
+.B log
+Print the access log, older rotated lines first.
+.TP
 .B version
 Print the version.
 .TP
@@ -60,10 +68,29 @@ Print a short help text.
 Log every open and close of a device node, and PipeWire connection
 problems, to standard error.
 .TP
+.BI \-\-format " format"
+How to write the status line:
+.B i3blocks
+(pango markup with FontAwesome glyphs, the default),
+.B plain
+.RB (\(lq "[CAM] zoom [MIC] firefox +1" \(rq),
+.B polybar
+.RB ( %{F#rrggbb}
+colour tags) or
+.B waybar
+(a JSON object per line, for a custom module with
+.BR "\(dqreturn-type\(dq: \(dqjson\(dq" ,
+with the classes
+.BR camera ,
+.BR mic ,
+.BR screen ,
+.B unexpected
+and
+.BR hidden ).
+.TP
 .B \-\-plain
-Print the status line as plain text,
-.RB \(lq "[CAM] zoom [MIC] firefox +1" \(rq,
-instead of pango markup with FontAwesome glyphs.
+Same as
+.BR "\-\-format plain" .
 .TP
 .B \-\-no\-notify
 Do not send desktop notifications.
@@ -76,9 +103,11 @@ Print the list as a JSON array of objects with the keys
 .BR exe ,
 .BR via ,
 .BR source ,
-.B verified
-and
-.BR hidden .
+.BR trust " (" kernel ", " self-reported " or " hidden ),
+.BR verified ,
+.B hidden
+and, when there are expect rules,
+.BR expected .
 .TP
 .BR \-h ", " \-\-help
 Same as
@@ -88,8 +117,9 @@ Same as
 Same as
 .BR version .
 .SH STATUS LINE
-The line lists the camera users, then the microphone users, by name; a
-second and further distinct names show as
+The line lists the camera users (red), then the microphone users (orange),
+then the programs capturing the screen (blue), by name; a second and
+further distinct names show as
 .RB \(lq +N \(rq.
 It is empty while nothing is live.
 .PP
@@ -109,27 +139,112 @@ PipeWire graph: a recording stream counts while it is running and fed by a
 camera or microphone.
 Native PipeWire clients are named from the process id PipeWire read from
 the socket.
-PulseAudio clients, through pipewire-pulse, only have the process id they
-report themselves; it is checked against
-.I /proc
-and marked
-.RI \(lq self-reported \(rq
-when the check fails.
+PulseAudio clients, through pipewire-pulse, only have the process id and
+program name they report themselves.
+The claim is checked against the kernel's table of unix socket connections
+(sock_diag): the named process must hold a connection to the PulseAudio
+socket and run the named program, and no more clients may make the claim
+than it has connections.
+A pid from inside a pid namespace, as in a Flatpak sandbox, is mapped back
+through
+.IR /proc/ pid /status .
+A claim that fails is marked
+.RI \(lq self-reported \(rq.
 .PP
 Opens and closes of each device node are counted as well.
 When a device is open but held by no process camwatch can see, it is
 reported as
 .BR ? ,
 with a critical notification.
-.SH I3BLOCKS
+.SH CONFIGURATION
+The file
+.I $XDG_CONFIG_HOME/camwatch/config
+.RI ( ~/.config/camwatch/config )
+is optional.
+Lines are
+.IB setting " = " value ...;
+values are separated by spaces or commas, double quotes keep spaces in a
+value,
+.B #
+starts a comment, and
+.B \(ti/
+is the home directory.
+.TP
+.BR expect " [" camera | mic | screen "] = \fIprogram\fR ..."
+Programs you expect, for every kind or for one; the setting may be repeated.
+A bare name matches only a system executable, one owned by root and not
+writable by others, so a program cannot pass itself off as another by its
+name.
+A full path matches exactly that executable.
+Only processes the kernel vouches for can match.
+With any expect rule, every other user is
+.IR unexpected :
+its notification is critical, and so is a process camwatch cannot see.
+.TP
+.BR notify " = " all | unexpected | none
+Which notifications to send: all of them (the default), only those about
+unexpected programs starting, or none.
+.TP
+.BR log " = \fIpath\fR | " off
+Where to write the access log, or not to write one.
+.PP
+For example:
+.PP
+.EX
+expect = firefox chromium
+expect mic = discord
+expect camera = "/home/me/Apps/Zoom Workplace.AppImage"
+notify = unexpected
+.EE
+.SH ACCESS LOG
+.B watch
+appends a line to the access log for every start and stop:
+the time, \fBon\fR or \fBoff\fR, the kind, the name, and
+.BR pid= ,
+.BR exe= ,
+.BR via= ,
+.BR source= ,
+.B trust=
+and
+.B expected=
+fields.
+The file is readable only by its owner and is rotated to
+.I access.log.1
+at 1 MiB.
+When several watchers run, the one holding a lock on
+.I access.log.lock
+writes.
+.SH STATUS BARS
+i3blocks (with
+.BR markup=pango ):
+.PP
 .EX
 [camwatch]
 command=~/.local/bin/camwatch watch
 interval=persist
 .EE
 .PP
-The glyphs need FontAwesome 4 or a Nerd Font, and the colours need
-.BR markup=pango .
+polybar:
+.PP
+.EX
+[module/camwatch]
+type = custom/script
+exec = ~/.local/bin/camwatch watch \-\-format polybar
+tail = true
+click\-left = ~/.local/bin/camwatch menu &
+.EE
+.PP
+waybar:
+.PP
+.EX
+"custom/camwatch": {
+    "exec": "~/.local/bin/camwatch watch \-\-format waybar",
+    "return\-type": "json",
+    "on\-click": "~/.local/bin/camwatch menu"
+}
+.EE
+.PP
+The glyphs need FontAwesome 4 or a Nerd Font.
 .SH EXIT STATUS
 .TP
 .B 0
@@ -145,6 +260,12 @@ A usage error.
 .BR PIPEWIRE_REMOTE ", " PIPEWIRE_RUNTIME_DIR ", " XDG_RUNTIME_DIR
 Locate the PipeWire socket, as for libpipewire.
 .TP
+.B PULSE_RUNTIME_PATH
+Locates the PulseAudio socket, as for libpulse.
+.TP
+.BR XDG_CONFIG_HOME ", " XDG_STATE_HOME
+Locate the configuration and the access log.
+.TP
 .B DBUS_SESSION_BUS_ADDRESS
 Passed to
 .BR notify-send (1);
@@ -152,6 +273,14 @@ filled in from
 .I $XDG_RUNTIME_DIR/bus
 when missing.
 .SH FILES
+.TP
+.I ~/.config/camwatch/config
+The configuration
+.RI ( $XDG_CONFIG_HOME ).
+.TP
+.I ~/.local/state/camwatch/access.log
+The access log
+.RI ( $XDG_STATE_HOME ).
 .TP
 .IR /dev/video* ", " /dev/snd/pcm*c
 The camera and microphone device nodes that are watched.
@@ -162,6 +291,8 @@ is not flagged.
 Every
 .I /dev/video*
 node counts as a camera.
+Screen capture is seen only when it goes through PipeWire; on X11 any
+program can read the screen unseen.
 .PP
 Report bugs at
 .UR https://github.com/JoeyLipton/camwatch/issues
