@@ -10,6 +10,8 @@
 - A man page, `camwatch(1)`. It's in the release archives, and
   `make install` installs it.
 - `packaging/arch/PKGBUILD` builds an Arch package from a checkout.
+- Release archives, and the binaries in them, come with a signed build
+  provenance attestation: `gh attestation verify <file> -R JoeyLipton/camwatch`.
 - The README has a demo and screenshots, recorded from a real run by
   `scripts/screenshots.sh`.
 

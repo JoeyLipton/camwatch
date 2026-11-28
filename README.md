@@ -64,6 +64,14 @@ install -Dm755 "${name}/camwatch" ~/.local/bin/camwatch
 install -Dm644 "${name}/camwatch.1" ~/.local/share/man/man1/camwatch.1
 ```
 
+From 0.2.0 on, each archive and the binary in it carry a signed build
+provenance attestation, which proves they were built by this repository's
+release workflow from the tagged source:
+
+```sh
+gh attestation verify "${name}.tar.gz" -R JoeyLipton/camwatch
+```
+
 To build from source (Go 1.22 or newer):
 
 ```sh
@@ -213,13 +221,8 @@ make lint               # gofmt, vet, staticcheck when installed
 scripts/screenshots.sh  # re-record docs/ in a throwaway X session (uses the real camera)
 ```
 
-Releases are cut by pushing an annotated tag (`git tag -a v0.2.0 -m
-"camwatch 0.2.0"`) on a commit whose CHANGELOG.md has a `## 0.2.0` section.
-The release workflow tests and builds both architectures on native
-runners, attaches the archives to a draft release with that section as its
-notes, and publishes it once everything is attached.
-
-Security issues: please see [SECURITY.md](SECURITY.md).
+[CONTRIBUTING.md](CONTRIBUTING.md) covers pull requests and releases;
+[SECURITY.md](SECURITY.md) covers reporting security issues privately.
 
 ## License
 

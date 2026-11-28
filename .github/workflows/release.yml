@@ -59,6 +59,10 @@ jobs:
             runner: ubuntu-24.04-arm
     # Each binary is built, tested and smoke-tested on its own architecture.
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write     # upload to the release
+      id-token: write     # sign the build provenance attestation
+      attestations: write # store it
     env:
       GH_TOKEN: ${{ github.token }}
       NAME: camwatch-${{ inputs.tag || github.ref_name }}-${{ matrix.arch }}-linux
@@ -112,6 +116,16 @@ jobs:
           cp camwatch doc/camwatch.1 README.md LICENSE CHANGELOG.md "dist/$NAME/"
           tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
           (cd dist && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256")
+
+      # Lets anyone check that an archive, or the binary in it, was built
+      # here from this tag: gh attestation verify <file> -R JoeyLipton/camwatch
+      - name: Attest build provenance
+        if: steps.existing.outputs.skip != 'true'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/${{ env.NAME }}.tar.gz
+            camwatch
 
       - name: Upload
         if: steps.existing.outputs.skip != 'true'
