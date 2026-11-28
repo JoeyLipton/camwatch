@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-11-28)
 
 - **Security:** a PulseAudio program could pass itself off as another one.
   0.1.0 believed a claimed pid and program name whenever that pid ran that

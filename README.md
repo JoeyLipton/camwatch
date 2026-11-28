@@ -60,7 +60,7 @@ Prebuilt static binaries for x86_64 and ARM64 are attached to each
 SHA-256 checksums. They run on any Linux, whatever its libc:
 
 ```sh
-version=v0.1.0
+version=v0.2.0
 arch=x86_64   # or aarch64
 name="camwatch-${version}-${arch}-linux"
 curl -LO "https://github.com/JoeyLipton/camwatch/releases/download/${version}/${name}.tar.gz"
