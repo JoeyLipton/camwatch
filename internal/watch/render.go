@@ -41,9 +41,9 @@ type style struct {
 }
 
 var styles = map[dev.Kind]style{
-	dev.Cam:    {"", "#e53935", "CAM", "Camera", "camera-web"},                 // FontAwesome 4 video-camera
-	dev.Mic:    {"", "#ffa726", "MIC", "Microphone", "audio-input-microphone"}, // microphone
-	dev.Screen: {"", "#5294e2", "SCR", "Screen sharing", "video-display"},      // desktop
+	dev.Cam:    {"\uf03d", "#e53935", "CAM", "Camera", "camera-web"},                 // FontAwesome 4 video-camera
+	dev.Mic:    {"\uf130", "#ffa726", "MIC", "Microphone", "audio-input-microphone"}, // microphone
+	dev.Screen: {"\uf108", "#5294e2", "SCR", "Screen sharing", "video-display"},      // desktop
 }
 
 const maxName = 24 // runes of a process name shown in the bar

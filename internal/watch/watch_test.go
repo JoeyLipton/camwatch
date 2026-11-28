@@ -257,12 +257,12 @@ func TestLineFormats(t *testing.T) {
 	if got, want := Line(callUsers, FormatPlain), "[CAM] zoom [MIC] firefox +1 [SCR] obs"; got != want {
 		t.Errorf("plain = %q, want %q", got, want)
 	}
-	want := `<span foreground="#e53935">` + "" + ` zoom</span>  <span foreground="#ffa726">` + "" +
-		` firefox +1</span>  <span foreground="#5294e2">` + "" + ` obs</span>`
+	want := `<span foreground="#e53935">` + "\uf03d" + ` zoom</span>  <span foreground="#ffa726">` + "\uf130" +
+		` firefox +1</span>  <span foreground="#5294e2">` + "\uf108" + ` obs</span>`
 	if got := Line(callUsers, FormatI3blocks); got != want {
 		t.Errorf("i3blocks = %q\nwant       %q", got, want)
 	}
-	want = "%{F#e53935} zoom%{F-}  %{F#ffa726} firefox +1%{F-}  %{F#5294e2} obs%{F-}"
+	want = "%{F#e53935}\uf03d zoom%{F-}  %{F#ffa726}\uf130 firefox +1%{F-}  %{F#5294e2}\uf108 obs%{F-}"
 	if got := Line(callUsers, FormatPolybar); got != want {
 		t.Errorf("polybar = %q\nwant      %q", got, want)
 	}
@@ -296,10 +296,10 @@ func TestWaybar(t *testing.T) {
 }
 
 func TestLinesCannotBeInjected(t *testing.T) {
-	evil := []User{{Kind: dev.Cam, Name: "x</span><span foreground=\"#000\">\nfake line‮%{A1:rm -rf ~:}click%{A}"}}
+	evil := []User{{Kind: dev.Cam, Name: "x</span><span foreground=\"#000\">\nfake line\u202e%{A1:rm -rf ~:}click%{A}"}}
 	for _, f := range []Format{FormatI3blocks, FormatPlain, FormatPolybar, FormatWaybar} {
 		got := Line(evil, f)
-		if strings.Contains(got, "\n") || strings.Contains(got, "‮") {
+		if strings.Contains(got, "\n") || strings.Contains(got, "\u202e") {
 			t.Errorf("format %d: hostile name broke the line: %q", f, got)
 		}
 		if f != FormatPlain && strings.Count(got, "<span") > 1 {
@@ -328,7 +328,7 @@ func TestClean(t *testing.T) {
 	if got := Clean("abcdef", 3); got != "abc…" {
 		t.Errorf("Clean truncation = %q", got)
 	}
-	if got := Clean("a\tb\x00c\xffd", 10); got != "a?b?c�d" {
+	if got := Clean("a\tb\x00c\xffd", 10); got != "a?b?c\uFFFDd" {
 		t.Errorf("Clean = %q", got)
 	}
 }
