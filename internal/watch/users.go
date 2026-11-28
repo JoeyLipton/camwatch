@@ -155,8 +155,8 @@ func Snapshot(ctx context.Context) []User {
 // Rendering.
 
 const (
-	glyphCam = "" // FontAwesome 4 video-camera
-	glyphMic = "" // FontAwesome 4 microphone
+	glyphCam = "\uf03d" // FontAwesome 4 video-camera
+	glyphMic = "\uf130" // FontAwesome 4 microphone
 	colorCam = "#e53935"
 	colorMic = "#ffa726"
 

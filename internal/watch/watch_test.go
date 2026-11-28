@@ -153,9 +153,9 @@ func TestLine(t *testing.T) {
 }
 
 func TestLineCannotBeInjected(t *testing.T) {
-	evil := []User{{Kind: dev.Cam, Name: "x</span><span foreground=\"#000\">\nfake line‮"}}
+	evil := []User{{Kind: dev.Cam, Name: "x</span><span foreground=\"#000\">\nfake line\u202e"}}
 	got := Line(evil, false)
-	if strings.Contains(got, "\n") || strings.Count(got, "<span") != 1 || strings.Contains(got, "‮") {
+	if strings.Contains(got, "\n") || strings.Count(got, "<span") != 1 || strings.Contains(got, "\u202e") {
 		t.Errorf("hostile name broke out of the line: %q", got)
 	}
 	if got := Line(evil, true); strings.Contains(got, "\n") {
@@ -167,7 +167,7 @@ func TestClean(t *testing.T) {
 	if got := Clean("abcdef", 3); got != "abc…" {
 		t.Errorf("Clean truncation = %q", got)
 	}
-	if got := Clean("a\tb\x00c\xffd", 10); got != "a?b?c�d" {
+	if got := Clean("a\tb\x00c\xffd", 10); got != "a?b?c\uFFFDd" {
 		t.Errorf("Clean = %q", got)
 	}
 }

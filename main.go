@@ -65,8 +65,6 @@ Exit codes:
   2  usage error
 `
 
-var errUsage = errors.New("usage")
-
 type options struct {
 	verbose, plain, noNotify, json bool
 }
