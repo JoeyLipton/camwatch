@@ -1,0 +1,20 @@
+# Changelog
+
+## 0.1.0 (2026-11-28)
+
+The first release.
+
+- `camwatch watch` is a status-bar light for i3blocks (`interval=persist`).
+  It is hidden while the camera and microphone are idle and shows the
+  process using them the moment that changes, with a desktop notification.
+  Clicking it opens the menu.
+- `camwatch menu` shows in rofi who is using what, with details, and can
+  terminate a process after a confirmation.
+- `camwatch list [--json]` and `camwatch status [--plain]` for scripts and
+  other bars.
+- Direct V4L2 and ALSA users are found through inotify and `/proc`,
+  PipeWire capture streams through a built-in client for PipeWire's native
+  protocol, and device holders camwatch cannot see (root, other users) by
+  counting opens and closes.
+- Static binaries for x86_64 and ARM64 (aarch64) Linux are attached to the
+  release.

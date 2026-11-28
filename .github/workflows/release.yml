@@ -1,0 +1,128 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  # Builds the binaries an existing release is missing (say, for an
+  # architecture added later). Binaries already attached are left alone.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. v0.2.0
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  GH_REPO: ${{ github.repository }}
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  create:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Check the tag and release notes
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Tag $TAG is not of the form vMAJOR.MINOR.PATCH" >&2
+            exit 1
+          fi
+          version="${TAG#v}"
+          # The notes are this version's section of the changelog.
+          awk -v v="$version" '$1 == "##" { if (f) exit; f = ($2 == v); next } f' \
+            CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "CHANGELOG.md has no section for $version" >&2
+            exit 1
+          fi
+
+      # A draft stays hidden until every binary is attached.
+      - name: Create the release as a draft
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file notes.md
+
+  build:
+    needs: create
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    # Each binary is built, tested and smoke-tested on its own architecture.
+    runs-on: ${{ matrix.runner }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NAME: camwatch-${{ inputs.tag || github.ref_name }}-${{ matrix.arch }}-linux
+    steps:
+      - name: Skip if this binary is already attached
+        id: existing
+        run: |
+          if gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null \
+              | grep -qx "$NAME.tar.gz"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.existing.outputs.skip != 'true'
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-go@v7
+        if: steps.existing.outputs.skip != 'true'
+        with:
+          go-version: stable
+
+      - name: Test
+        if: steps.existing.outputs.skip != 'true'
+        run: go test ./...
+
+      # Static, stripped and path-independent; the tag is stamped in.
+      - name: Build
+        if: steps.existing.outputs.skip != 'true'
+        run: CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$TAG" -o camwatch .
+
+      - name: Smoke test
+        if: steps.existing.outputs.skip != 'true'
+        run: |
+          version="$(./camwatch --version)"
+          echo "$version"
+          case "$version" in
+            *-dirty*) echo "Binary reports a dirty source tree" >&2; exit 1 ;;
+            "camwatch $TAG "*) ;;
+            *) echo "Binary does not report $TAG" >&2; exit 1 ;;
+          esac
+          file camwatch | grep -q 'statically linked'
+          ./camwatch help > /dev/null
+          ./camwatch list
+          ./camwatch status --plain
+
+      - name: Package
+        if: steps.existing.outputs.skip != 'true'
+        run: |
+          mkdir -p "dist/$NAME"
+          cp camwatch README.md LICENSE CHANGELOG.md "dist/$NAME/"
+          tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
+          (cd dist && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256")
+
+      - name: Upload
+        if: steps.existing.outputs.skip != 'true'
+        run: gh release upload "$TAG" "dist/$NAME.tar.gz" "dist/$NAME.tar.gz.sha256"
+
+  publish:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$TAG" --draft=false --latest
