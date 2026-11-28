@@ -172,30 +172,39 @@ func clientInfoEvent(id uint32, props ...string) []byte {
 	return w.b
 }
 
-// A desktop in the middle of a call: a PulseAudio app recording the mic,
-// a native client recording a sink monitor (not the mic), and a camera
+// A desktop in the middle of a call: a PulseAudio app recording the mic
+// (and an impostor client making the same claim), a native client
+// recording a sink monitor (not the mic) and a screencast, and a camera
 // stream that is set up but idle.
 var callGraph = []fakeGlobal{
 	{30, typeClient, []string{"pipewire.sec.pid", "900"}},  // via pipewire-pulse
 	{31, typeClient, []string{"pipewire.sec.pid", "1234"}}, // native
+	{32, typeClient, []string{"pipewire.sec.pid", "900"}},  // via pipewire-pulse
+	{34, typeClient, []string{"pipewire.sec.pid", "777"}},  // a screencast portal
 	{40, typeNode, []string{"media.class", "Audio/Source", "node.nick", "Digital Microphone"}},
 	{41, typeNode, []string{"media.class", "Stream/Input/Audio", "client.id", "30"}},
 	{42, typeNode, []string{"media.class", "Audio/Sink"}},
 	{43, typeNode, []string{"media.class", "Stream/Input/Audio", "client.id", "31"}},
-	{44, typeNode, []string{"media.class", "Video/Source", "node.description", "Integrated Camera"}},
+	{44, typeNode, []string{"media.class", "Video/Source", "device.id", "12", "media.role", "Camera", "node.description", "Integrated Camera"}},
 	{45, typeNode, []string{"media.class", "Stream/Input/Video", "client.id", "31"}},
+	{46, typeNode, []string{"media.class", "Video/Source", "node.name", "xdpw_stream", "client.id", "34"}},
+	{47, typeNode, []string{"media.class", "Stream/Input/Video", "client.id", "31"}},
 	{50, typeLink, []string{"link.output.node", "40", "link.input.node", "41"}},
 	{51, typeLink, []string{"link.output.node", "42", "link.input.node", "43"}},
 	{52, typeLink, []string{"link.output.node", "44", "link.input.node", "45"}},
+	{53, typeLink, []string{"link.output.node", "46", "link.input.node", "47"}},
 }
 
 func callInfo(id uint32) []byte {
 	switch id {
-	case 30:
-		return clientInfoEvent(id, "application.name", "Firefox", "application.process.binary", "firefox", "application.process.id", "5493")
+	case 30, 32:
+		return clientInfoEvent(id, "client.api", "pipewire-pulse", "application.name", "Firefox",
+			"application.process.binary", "firefox", "application.process.id", "5493")
 	case 31:
 		return clientInfoEvent(id, "application.name", "obs", "application.process.binary", "obs")
-	case 41, 43:
+	case 34:
+		return clientInfoEvent(id, "application.name", "xdg-desktop-portal-wlr")
+	case 41, 43, 47:
 		return nodeInfoEvent(id, stateRunning)
 	case 45:
 		return nodeInfoEvent(id, 2) // idle
@@ -212,11 +221,17 @@ func TestQueryClassifiesStreams(t *testing.T) {
 		if err != nil {
 			t.Fatalf("split=%v: Query: %v", split, err)
 		}
-		want := []Stream{{
-			Node: 41, Source: "Digital Microphone",
-			SecPID: 900, App: "Firefox", Binary: "firefox", ClaimedPID: 5493,
-		}}
-		if !slices.Equal(got, want) {
+		want := Graph{
+			Streams: []Stream{{
+				Media: Microphone, Node: 41, Source: "Digital Microphone", SecPID: 900, Pulse: true,
+				App: "Firefox", Binary: "firefox", ClaimedPID: 5493,
+			}, {
+				Media: Screen, Node: 47, Source: "xdpw_stream", SecPID: 1234, App: "obs", Binary: "obs",
+			}},
+			// Two PulseAudio clients claim to be firefox 5493.
+			Claims: map[Claim]int{{5493, "firefox"}: 2},
+		}
+		if !got.Equal(want) {
 			t.Errorf("split=%v:\n got %+v\nwant %+v", split, got, want)
 		}
 	}
@@ -241,7 +256,7 @@ func TestBindsOnlyCaptureStreamsAndClients(t *testing.T) {
 		proxies[b.proxy] = true
 	}
 	slices.Sort(globals)
-	if want := []uint32{30, 31, 41, 43, 45}; !slices.Equal(globals, want) {
+	if want := []uint32{30, 31, 32, 34, 41, 43, 45, 47}; !slices.Equal(globals, want) {
 		t.Errorf("bound %v, want %v", globals, want)
 	}
 }
@@ -253,33 +268,33 @@ func TestWatchFollowsChanges(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	updates := make(chan []Stream, 8)
+	updates := make(chan Graph, 8)
 	done := make(chan error, 1)
 	go func() {
-		done <- Watch(ctx, srv.path, func(s []Stream) error {
-			updates <- s
+		done <- Watch(ctx, srv.path, func(g Graph) error {
+			updates <- g
 			return nil
 		})
 	}()
-	next := func() []Stream {
+	next := func() Graph {
 		select {
-		case s := <-updates:
-			return s
+		case g := <-updates:
+			return g
 		case <-ctx.Done():
 			t.Fatal("timed out waiting for an update")
-			return nil
+			return Graph{}
 		}
 	}
-	nodes := func(s []Stream) []uint32 {
+	nodes := func(g Graph) []uint32 {
 		var ids []uint32
-		for _, st := range s {
+		for _, st := range g.Streams {
 			ids = append(ids, st.Node)
 		}
 		return ids
 	}
 
-	if got := nodes(next()); !slices.Equal(got, []uint32{41}) {
-		t.Fatalf("initial streams %v, want [41]", got)
+	if got := nodes(next()); !slices.Equal(got, []uint32{41, 47}) {
+		t.Fatalf("initial streams %v, want [41 47]", got)
 	}
 	c := <-srv.conns
 	var proxy45 uint32
@@ -292,22 +307,23 @@ func TestWatchFollowsChanges(t *testing.T) {
 
 	// The camera stream starts running.
 	srv.inject(c, proxy45, nodeEventInfo, nodeInfoEvent(45, stateRunning))
-	s := next()
-	if got := nodes(s); !slices.Equal(got, []uint32{41, 45}) {
-		t.Fatalf("after camera start: %v, want [41 45]", got)
+	g := next()
+	if got := nodes(g); !slices.Equal(got, []uint32{41, 45, 47}) {
+		t.Fatalf("after camera start: %v, want [41 45 47]", got)
 	}
-	if !s[1].Video || s[1].Source != "Integrated Camera" || s[1].SecPID != 1234 || s[1].Binary != "obs" {
-		t.Errorf("camera stream = %+v", s[1])
+	if s := g.Streams[1]; s.Media != Camera || s.Source != "Integrated Camera" || s.SecPID != 1234 || s.Binary != "obs" {
+		t.Errorf("camera stream = %+v", s)
 	}
 
-	// The mic stream is destroyed.
+	// The mic stream is destroyed; no PulseAudio claim is relevant any more.
 	var w builder
 	w.begin()
 	w.Int(41)
 	w.end()
 	srv.inject(c, idRegistry, registryEventGlobalRemove, w.b)
-	if got := nodes(next()); !slices.Equal(got, []uint32{45}) {
-		t.Fatalf("after mic stop: %v, want [45]", got)
+	g = next()
+	if got := nodes(g); !slices.Equal(got, []uint32{45, 47}) || len(g.Claims) != 0 {
+		t.Fatalf("after mic stop: %v claims %v, want [45 47] and none", got, g.Claims)
 	}
 
 	// Pings are answered with the same seq.

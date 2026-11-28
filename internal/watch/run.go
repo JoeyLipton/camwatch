@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joeylipton/camwatch/internal/config"
 	"github.com/joeylipton/camwatch/internal/desktop"
 	"github.com/joeylipton/camwatch/internal/dev"
 	"github.com/joeylipton/camwatch/internal/proc"
@@ -39,7 +40,8 @@ const (
 
 // Options configure Run.
 type Options struct {
-	Plain  bool                       // plain-text line instead of pango markup
+	Format Format
+	Config config.Config
 	Notify func(desktop.Notification) // nil: no notifications
 	Out    io.Writer                  // status lines, one per change
 	Clicks io.Reader                  // i3blocks click events on stdin; nil to ignore
@@ -53,8 +55,8 @@ type Options struct {
 }
 
 type pwUpdate struct {
-	streams []pw.Stream
-	ok      bool
+	graph pw.Graph
+	ok    bool
 }
 
 // runner is the state of one Run.
@@ -68,13 +70,15 @@ type runner struct {
 	suspect map[string]time.Time // devices open with no visible holder, since
 
 	pw       pwUpdate
+	log      *accessLog // nil when logging is off
 	users    []User
 	line     string
 	reported bool
 }
 
-// Run follows the camera and microphone until ctx ends, writing a status
-// line to o.Out every time it changes.
+// Run follows the camera, microphone and screen until ctx ends, writing a
+// status line to o.Out every time it changes, notifying, and recording
+// every start and stop in the access log.
 //
 // Nothing is polled. inotify reports every open and close of a device node,
 // and PipeWire pushes graph changes; each one triggers a /proc scan.
@@ -92,7 +96,10 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	defer w.Close()
-	r := &runner{o: o, c: newCollector(), w: w, opens: map[string]int{}, suspect: map[string]time.Time{}}
+	r := &runner{o: o, c: newCollector(o.Config), w: w, opens: map[string]int{}, suspect: map[string]time.Time{}}
+	if o.Config.Log != "" {
+		r.log = &accessLog{path: o.Config.Log, rules: o.Config.HasRules(), logf: o.Logf}
+	}
 	for _, dir := range []string{"/dev", "/dev/snd"} {
 		if err := w.WatchDir(dir); err != nil {
 			o.Logf("watch %s: %v", dir, err)
@@ -217,11 +224,11 @@ func (r *runner) rediscover() {
 
 // scan reads /proc, decides who is using what, and reports changes.
 func (r *runner) scan(now time.Time, schedule func(time.Duration)) error {
-	holders := proc.Holders(Rdevs(r.devices))
+	result := proc.Scan(Rdevs(r.devices), pulseClients(r.pw.graph, r.o.Logf))
 	hidden := map[string]bool{}
 	var recheck time.Duration
 	for _, d := range r.devices {
-		if r.opens[d.Path] == 0 || len(holders[d.Rdev]) > 0 {
+		if r.opens[d.Path] == 0 || len(result.Devices[d.Rdev]) > 0 {
 			delete(r.suspect, d.Path)
 			continue
 		}
@@ -238,15 +245,18 @@ func (r *runner) scan(now time.Time, schedule func(time.Duration)) error {
 	if recheck > 0 {
 		schedule(recheck)
 	}
-	users := r.c.collect(r.devices, holders, r.pw.streams, r.pw.ok, hidden)
+	users := r.c.collect(observation{devices: r.devices, scan: result, graph: r.pw.graph, pwOK: r.pw.ok, hidden: hidden})
 
 	if r.reported && r.o.Notify != nil {
-		for _, n := range notes(r.users, users) {
+		for _, n := range notes(r.users, users, r.o.Config) {
 			r.o.Notify(n)
 		}
 	}
+	if r.log != nil {
+		r.log.record(now, r.users, users)
+	}
 	r.users = users
-	line := Line(users, r.o.Plain)
+	line := Line(users, r.o.Format)
 	if r.reported && line == r.line {
 		return nil
 	}
@@ -268,8 +278,8 @@ func followPipeWire(ctx context.Context, ch chan pwUpdate, logf func(string, ...
 	}
 	wait := pwRetryMin
 	for {
-		err := pw.Watch(ctx, pw.SocketPath(), func(s []pw.Stream) error {
-			send(pwUpdate{streams: s, ok: true})
+		err := pw.Watch(ctx, pw.SocketPath(), func(g pw.Graph) error {
+			send(pwUpdate{graph: g, ok: true})
 			wait = pwRetryMin
 			return nil
 		})

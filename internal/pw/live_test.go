@@ -37,5 +37,5 @@ func TestLive(t *testing.T) {
 	for id, c := range s.clients {
 		t.Logf("client %d app=%q bin=%q pid=%q secpid=%q", id, c.props["application.name"], c.props["application.process.binary"], c.props["application.process.id"], c.props["pipewire.sec.pid"])
 	}
-	t.Logf("streams: %+v", s.streams())
+	t.Logf("graph: %+v", s.graph())
 }

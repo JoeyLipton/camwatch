@@ -1,59 +1,68 @@
-// Package watch decides who is using the camera and microphone, renders
-// that as a status line and notifications, and runs the event loop behind
-// `camwatch watch`.
+// Package watch decides who is using the camera, microphone and screen,
+// renders that as a status line, notifications and an access log, and runs
+// the event loop behind `camwatch watch`.
 package watch
 
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
-	"github.com/joeylipton/camwatch/internal/desktop"
+	"github.com/joeylipton/camwatch/internal/config"
 	"github.com/joeylipton/camwatch/internal/dev"
 	"github.com/joeylipton/camwatch/internal/proc"
 	"github.com/joeylipton/camwatch/internal/pw"
 )
 
-// User is one process using the camera or the microphone.
+// User is one process using the camera, the microphone or the screen.
 type User struct {
 	Kind dev.Kind
-	Proc proc.Process // PID 0 when unknown (Hidden)
+	Proc proc.Process // PID 0 when unknown; only a PID when unverified
 	Name string       // display name; not yet sanitized
 
 	Via    string // device node path, or "pipewire"
 	Source string // for PipeWire streams: the node feeding it
 
-	// Verified: the pid comes from the kernel (an open fd, or the socket
-	// peer PipeWire saw), or a self-reported pid matches the process at it.
+	// Verified: the kernel vouches for the pid: an open fd, the socket peer
+	// PipeWire saw, or a PulseAudio connection the claimed process holds.
 	Verified bool
 	// Hidden: the device is open, but by a process camwatch cannot see
 	// (root or another user).
 	Hidden bool
+	// Unexpected: there are expect rules, and this user matches none.
+	Unexpected bool
 }
 
-// CanTerminate reports whether the menu may offer to signal u. It
-// refuses self-reported pids: an application could name any pid it likes.
+// CanTerminate reports whether the menu may offer to signal u. It refuses
+// pids the kernel does not vouch for: a program could name any pid it likes.
 func (u User) CanTerminate() bool {
 	return u.Verified && !u.Hidden && u.Proc.PID > 0 && u.Proc.UID == os.Getuid()
 }
 
-// collector turns raw observations into Users. Its hooks are replaced in
-// tests.
+// observation is everything one scan saw.
+type observation struct {
+	devices []dev.Device
+	scan    proc.Result // device holders, and holders of PulseAudio connections
+	graph   pw.Graph
+	pwOK    bool            // PipeWire answered
+	hidden  map[string]bool // devices open with no visible holder
+}
+
+// collector turns observations into Users. Its hooks are replaced in tests.
 type collector struct {
 	info     func(pid int) (proc.Process, error)
 	isBroker func(proc.Process) bool
+	nspid    func(pid int) []int
 	uid      int
+	cfg      config.Config
 }
 
-func newCollector() collector {
-	return collector{info: proc.Info, isBroker: proc.IsBroker, uid: os.Getuid()}
+func newCollector(cfg config.Config) collector {
+	return collector{info: proc.Info, isBroker: proc.IsBroker, nspid: proc.NSpid, uid: os.Getuid(), cfg: cfg}
 }
 
 // collect merges direct device holders, PipeWire streams and hidden holders.
@@ -61,70 +70,126 @@ func newCollector() collector {
 // When PipeWire is reachable, the daemons' own holds on a device are left
 // out: the graph says which application they serve. When it is not, they
 // are listed as they are, so nothing goes unreported.
-func (c collector) collect(devices []dev.Device, holders map[uint64][]int, streams []pw.Stream, pwOK bool, hidden map[string]bool) []User {
+func (c collector) collect(o observation) []User {
 	var users []User
-	for _, d := range devices {
-		for _, pid := range holders[d.Rdev] {
+	for _, d := range o.devices {
+		for _, pid := range o.scan.Devices[d.Rdev] {
 			p, err := c.info(pid)
-			if err != nil || (pwOK && c.isBroker(p)) {
+			if err != nil || (o.pwOK && c.isBroker(p)) {
 				continue
 			}
 			users = append(users, User{Kind: d.Kind, Proc: p, Name: p.Name, Via: d.Path, Verified: true})
 		}
 	}
-	for _, s := range streams {
-		if u, ok := c.fromStream(s); ok {
+	conns := map[int]int{}
+	for _, pid := range o.scan.Sockets {
+		conns[pid]++
+	}
+	for _, s := range o.graph.Streams {
+		if u, ok := c.fromStream(s, conns, o.graph.Claims); ok {
 			users = append(users, u)
 		}
 	}
-	for _, d := range devices {
-		if hidden[d.Path] {
+	for _, d := range o.devices {
+		if o.hidden[d.Path] {
 			users = append(users, User{Kind: d.Kind, Name: "?", Via: d.Path, Hidden: true})
+		}
+	}
+	if c.cfg.HasRules() {
+		for i, u := range users {
+			users[i].Unexpected = !u.Verified || u.Hidden ||
+				!c.cfg.Expected(u.Kind, u.Name, u.Proc.Exe, u.Proc.SystemExe)
 		}
 	}
 	return dedupe(users)
 }
 
-func (c collector) fromStream(s pw.Stream) (User, bool) {
-	u := User{Kind: dev.Mic, Via: "pipewire", Source: s.Source}
-	if s.Video {
-		u.Kind = dev.Cam
-	}
-	if s.SecPID > 0 {
-		if p, err := c.info(s.SecPID); err == nil && !c.isBroker(p) {
-			// A native PipeWire client: the kernel named the peer.
-			u.Proc, u.Name, u.Verified = p, p.Name, true
+var mediaKind = map[pw.Media]dev.Kind{pw.Microphone: dev.Mic, pw.Camera: dev.Cam, pw.Screen: dev.Screen}
+
+func (c collector) fromStream(s pw.Stream, conns map[int]int, claims map[pw.Claim]int) (User, bool) {
+	u := User{Kind: mediaKind[s.Media], Via: "pipewire", Source: s.Source}
+	if !s.Pulse {
+		if s.SecPID <= 0 {
+			u.Name = cmp.Or(s.Binary, s.App, "unknown")
 			return u, true
 		}
+		p, err := c.info(s.SecPID)
+		switch {
+		case err != nil:
+			u.Name, u.Proc = cmp.Or(s.Binary, s.App, "unknown"), proc.Process{PID: s.SecPID}
+		case c.isBroker(p):
+			return User{}, false // the daemon's own plumbing, such as echo cancellation
+		default:
+			// A native PipeWire client: the kernel named the socket's peer.
+			u.Proc, u.Name, u.Verified = p, p.Name, true
+		}
+		return u, true
 	}
-	// Through pipewire-pulse: only the application's own word is left.
-	// Trust it when the pid it claims runs the binary it claims.
+
+	// A PulseAudio client. pipewire-pulse passes on only what the program
+	// says about itself, so the kernel's list of who is connected to the
+	// PulseAudio socket has to back the claim up.
+	if p, ok := c.resolvePulse(s, conns, claims); ok {
+		u.Proc, u.Name, u.Verified = p, p.Name, true
+		return u, true
+	}
+	// Unverified: show the claim, and nothing about whatever process
+	// happens to have the claimed pid, which may be the one impersonated.
 	u.Name = cmp.Or(s.Binary, s.App, "unknown")
-	if s.ClaimedPID > 0 {
-		if p, err := c.info(s.ClaimedPID); err == nil {
-			if c.isBroker(p) {
-				return User{}, false // the daemon's own plumbing, e.g. echo cancellation
-			}
-			u.Proc = p
-			if p.UID == c.uid && s.Binary != "" && (p.Name == s.Binary || p.Comm == s.Binary || filepath.Base(p.Exe) == s.Binary) {
-				u.Name, u.Verified = p.Name, true
-			}
-		} else {
-			u.Proc = proc.Process{PID: s.ClaimedPID}
+	u.Proc = proc.Process{PID: s.ClaimedPID}
+	return u, true
+}
+
+// resolvePulse finds the process behind a PulseAudio claim, if the kernel
+// backs it up. The process must hold a connection to the PulseAudio socket
+// and run the binary it claims, and no more clients may make the claim than
+// it has connections; otherwise one of them is lying.
+//
+// The claimed pid is the program's own view of itself, which inside a pid
+// namespace (a Flatpak sandbox) is not the host pid; NSpid maps it back.
+func (c collector) resolvePulse(s pw.Stream, conns map[int]int, claims map[pw.Claim]int) (proc.Process, bool) {
+	if s.ClaimedPID <= 0 || s.Binary == "" {
+		return proc.Process{}, false
+	}
+	var candidates []int
+	if conns[s.ClaimedPID] > 0 {
+		candidates = append(candidates, s.ClaimedPID)
+	}
+	for pid := range conns {
+		if ns := c.nspid(pid); pid != s.ClaimedPID && len(ns) > 1 && ns[len(ns)-1] == s.ClaimedPID {
+			candidates = append(candidates, pid)
 		}
 	}
-	return u, true
+	var found []proc.Process
+	for _, pid := range candidates {
+		p, err := c.info(pid)
+		if err == nil && p.UID == c.uid && !c.isBroker(p) && runs(p, s.Binary) {
+			found = append(found, p)
+		}
+	}
+	if len(found) != 1 || claims[pw.Claim{PID: s.ClaimedPID, Binary: s.Binary}] > conns[found[0].PID] {
+		return proc.Process{}, false
+	}
+	return found[0], true
+}
+
+// runs reports whether p runs the binary a program named. libpulse reports
+// the base name of the executable.
+func runs(p proc.Process, binary string) bool {
+	return binary == p.Name || (p.Exe != "" && binary == filepath.Base(p.Exe))
 }
 
 // dedupe merges entries for the same process and kind (a process holding
 // several nodes of one camera, or reached both directly and via PipeWire)
-// and sorts cameras first, then by name and pid.
+// and sorts by kind, then name and pid. Entries that differ in what is known
+// about them are kept apart, so an impostor never hides inside the real one.
 func dedupe(users []User) []User {
 	slices.SortStableFunc(users, func(a, b User) int {
 		return cmp.Or(cmp.Compare(a.Kind, b.Kind), strings.Compare(a.Name, b.Name), cmp.Compare(a.Proc.PID, b.Proc.PID))
 	})
 	return slices.CompactFunc(users, func(a, b User) bool {
-		return a.Kind == b.Kind && a.Name == b.Name && a.Proc.PID == b.Proc.PID && a.Hidden == b.Hidden
+		return a.Kind == b.Kind && a.Name == b.Name && a.Proc.PID == b.Proc.PID &&
+			a.Hidden == b.Hidden && a.Verified == b.Verified
 	})
 }
 
@@ -137,187 +202,39 @@ func Rdevs(devices []dev.Device) map[uint64]bool {
 	return m
 }
 
+// pulseClients returns the client ends of the connections to the PulseAudio
+// socket, when the graph has a PulseAudio stream whose claim needs checking.
+func pulseClients(g pw.Graph, logf func(string, ...any)) map[uint64]bool {
+	if !slices.ContainsFunc(g.Streams, func(s pw.Stream) bool { return s.Pulse }) {
+		return nil
+	}
+	peers, err := proc.UnixPeers(pw.PulseSocketPath())
+	if err != nil {
+		logf("pulse connections: %v", err)
+	}
+	return peers
+}
+
 // pwTimeout bounds the PipeWire query of the one-shot commands.
 const pwTimeout = 2 * time.Second
 
-// Snapshot returns who is using the camera and microphone right now. It
-// cannot see hidden holders: that takes the open/close history only
+// Snapshot returns who is using the camera, microphone and screen right
+// now. It cannot see hidden holders: that takes the open/close history only
 // `watch` keeps.
 //
-// logf, when not nil, hears why PipeWire could not be asked, in which case
-// its daemons are listed as themselves.
-func Snapshot(ctx context.Context, logf func(string, ...any)) []User {
+// logf hears why PipeWire could not be asked, in which case its daemons
+// are listed as themselves.
+func Snapshot(ctx context.Context, cfg config.Config, logf func(string, ...any)) []User {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
 	devices := dev.Discover()
-	holders := proc.Holders(Rdevs(devices))
 	qctx, cancel := context.WithTimeout(ctx, pwTimeout)
 	defer cancel()
-	streams, err := pw.Query(qctx, pw.SocketPath())
-	if err != nil && logf != nil {
+	graph, err := pw.Query(qctx, pw.SocketPath())
+	if err != nil {
 		logf("pipewire: %v", err)
 	}
-	return newCollector().collect(devices, holders, streams, err == nil, nil)
-}
-
-// Rendering.
-
-const (
-	glyphCam = "\uf03d" // FontAwesome 4 video-camera
-	glyphMic = "\uf130" // FontAwesome 4 microphone
-	colorCam = "#e53935"
-	colorMic = "#ffa726"
-
-	maxName = 24 // runes of a process name shown in the bar
-)
-
-// names returns the distinct display names of one kind, in order.
-func names(users []User, k dev.Kind) []string {
-	var out []string
-	for _, u := range users {
-		if u.Kind == k && !slices.Contains(out, u.Name) {
-			out = append(out, u.Name)
-		}
-	}
-	return out
-}
-
-// Line is the status line: empty when idle, so i3blocks hides the block.
-//
-//	pango:  <span foreground="#e53935"> zoom</span>  <span ...> firefox +1</span>
-//	plain:  [CAM] zoom [MIC] firefox +1
-func Line(users []User, plain bool) string {
-	var parts []string
-	for _, k := range []dev.Kind{dev.Cam, dev.Mic} {
-		n := names(users, k)
-		if len(n) == 0 {
-			continue
-		}
-		label := Clean(n[0], maxName)
-		if len(n) > 1 {
-			label += " +" + strconv.Itoa(len(n)-1)
-		}
-		switch {
-		case plain && k == dev.Cam:
-			parts = append(parts, "[CAM] "+label)
-		case plain:
-			parts = append(parts, "[MIC] "+label)
-		case k == dev.Cam:
-			parts = append(parts, span(colorCam, glyphCam+" "+Escape(label)))
-		default:
-			parts = append(parts, span(colorMic, glyphMic+" "+Escape(label)))
-		}
-	}
-	if plain {
-		return strings.Join(parts, " ")
-	}
-	return strings.Join(parts, "  ")
-}
-
-func span(color, text string) string {
-	return `<span foreground="` + color + `">` + text + `</span>`
-}
-
-// Clean makes a name safe to print on one line: control and format
-// characters become '?' (a process name containing a newline would
-// otherwise inject a line into the i3blocks or rofi protocol, and a bidi
-// override could disguise it), and it is cut to max runes. Invalid UTF-8
-// arrives as U+FFFD, which is printable and safe.
-func Clean(s string, max int) string {
-	var b strings.Builder
-	n := 0
-	for _, r := range s {
-		if n == max {
-			b.WriteString("…")
-			break
-		}
-		if !unicode.IsPrint(r) {
-			r = '?'
-		}
-		b.WriteRune(r)
-		n++
-	}
-	return b.String()
-}
-
-var markupEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
-
-// Escape escapes text for pango markup (i3blocks and dunst).
-func Escape(s string) string { return markupEscaper.Replace(s) }
-
-// Describe is a one-line account of u for notifications and menus.
-func Describe(u User) string {
-	if u.Hidden {
-		return "a process camwatch cannot see (root or another user) has " + u.Via + " open"
-	}
-	s := Clean(u.Name, 64)
-	if u.Proc.PID > 0 {
-		s += " · pid " + strconv.Itoa(u.Proc.PID)
-	}
-	if !u.Verified {
-		s += " (self-reported)"
-	}
-	return s
-}
-
-// Notifications.
-
-// notes returns the notifications for a change from prev to cur: one per
-// kind whose set of users changed. Bodies are pango-escaped.
-func notes(prev, cur []User) []desktop.Notification {
-	var out []desktop.Notification
-	for _, k := range []dev.Kind{dev.Cam, dev.Mic} {
-		was, now := names(prev, k), names(cur, k)
-		if slices.Equal(was, now) {
-			continue
-		}
-		title, icon := "Camera", "camera-web"
-		if k == dev.Mic {
-			title, icon = "Microphone", "audio-input-microphone"
-		}
-		n := desktop.Notification{Icon: icon, Tag: "camwatch-" + k.String()}
-		if len(now) == 0 {
-			n.Summary, n.Urgency, n.TimeoutMs = title+" off", "low", 3000
-			n.Body = Escape(Clean(strings.Join(was, ", "), 128)) + " stopped"
-			out = append(out, n)
-			continue
-		}
-		n.Summary, n.Urgency = title+" on", "low"
-		var lines []string
-		for _, u := range cur {
-			if u.Kind != k {
-				continue
-			}
-			lines = append(lines, Escape(Describe(u)))
-			switch {
-			case slices.Contains(was, u.Name):
-			case u.Hidden:
-				n.Urgency = "critical"
-			case n.Urgency != "critical":
-				n.Urgency = "normal" // someone new started
-			}
-		}
-		n.Body = strings.Join(lines, "\n")
-		out = append(out, n)
-	}
-	return out
-}
-
-// Row is a menu line for u.
-func Row(u User) string {
-	parts := []string{u.Kind.String(), Clean(u.Name, maxName)}
-	if u.Proc.PID > 0 {
-		parts = append(parts, "pid "+strconv.Itoa(u.Proc.PID))
-	}
-	parts = append(parts, Via(u))
-	if !u.Verified && !u.Hidden {
-		parts = append(parts, "self-reported")
-	}
-	return strings.Join(parts, " · ")
-}
-
-// Via says how u reaches the device.
-func Via(u User) string {
-	if u.Source != "" {
-		return fmt.Sprintf("%s (%s)", u.Via, Clean(u.Source, 48))
-	}
-	return u.Via
+	scan := proc.Scan(Rdevs(devices), pulseClients(graph, logf))
+	return newCollector(cfg).collect(observation{devices: devices, scan: scan, graph: graph, pwOK: err == nil})
 }

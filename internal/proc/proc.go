@@ -18,22 +18,31 @@ import (
 // Root is the procfs mount; tests may point it elsewhere.
 var Root = "/proc"
 
-// Holders walks /proc/*/fd and returns, for each device number in want, the
-// pids holding it open. Processes whose fds cannot be read (other users,
-// root) are skipped: the caller detects those holders another way.
+// Result is what one walk of /proc/*/fd found.
+type Result struct {
+	// Devices maps each wanted device number to the pids holding it open.
+	Devices map[uint64][]int
+	// Sockets maps each wanted socket inode to the pid holding it.
+	Sockets map[uint64]int
+}
+
+// Scan walks /proc/*/fd once, looking for open files of the wanted devices
+// (by device number) and for the wanted sockets (by inode). Processes whose
+// fds cannot be read (other users, root) are skipped: the caller detects
+// those holders another way.
 //
-// Each fd is first read as a link (which never blocks) and stat'ed only if
+// Each fd is first read as a link, which never blocks, and stat'ed only if
 // it points into /dev, so a hung network mount cannot stall the scan. The
 // stat follows the fd itself, not the path, so a device bind-mounted under
 // another name in a container still matches.
-func Holders(want map[uint64]bool) map[uint64][]int {
-	out := map[uint64][]int{}
-	if len(want) == 0 {
-		return out
+func Scan(devices, sockets map[uint64]bool) Result {
+	r := Result{Devices: map[uint64][]int{}, Sockets: map[uint64]int{}}
+	if len(devices) == 0 && len(sockets) == 0 {
+		return r
 	}
 	procs, err := os.ReadDir(Root)
 	if err != nil {
-		return out
+		return r
 	}
 	for _, p := range procs {
 		pid, err := strconv.Atoi(p.Name())
@@ -48,21 +57,62 @@ func Holders(want map[uint64]bool) map[uint64][]int {
 		seen := map[uint64]bool{}
 		for _, fd := range fds {
 			link, err := os.Readlink(filepath.Join(dir, fd.Name()))
-			if err != nil || !strings.HasPrefix(link, "/dev/") {
+			if err != nil {
+				continue
+			}
+			if ino, ok := socketInode(link); ok {
+				if sockets[ino] {
+					r.Sockets[ino] = pid
+				}
+				continue
+			}
+			if !strings.HasPrefix(link, "/dev/") || len(devices) == 0 {
 				continue
 			}
 			var st syscall.Stat_t
 			if syscall.Stat(filepath.Join(dir, fd.Name()), &st) != nil {
 				continue
 			}
-			if st.Mode&syscall.S_IFMT != syscall.S_IFCHR || !want[st.Rdev] || seen[st.Rdev] {
+			if st.Mode&syscall.S_IFMT != syscall.S_IFCHR || !devices[st.Rdev] || seen[st.Rdev] {
 				continue
 			}
 			seen[st.Rdev] = true
-			out[st.Rdev] = append(out[st.Rdev], pid)
+			r.Devices[st.Rdev] = append(r.Devices[st.Rdev], pid)
 		}
 	}
-	return out
+	return r
+}
+
+// socketInode parses an fd link of the form "socket:[12345]".
+func socketInode(link string) (uint64, bool) {
+	rest, ok := strings.CutPrefix(link, "socket:[")
+	if !ok || !strings.HasSuffix(rest, "]") {
+		return 0, false
+	}
+	ino, err := strconv.ParseUint(rest[:len(rest)-1], 10, 64)
+	return ino, err == nil
+}
+
+// NSpid returns the pid of a process in each pid namespace it is in, from
+// the host's outward: the last one is what the process sees as its own pid
+// (in a Flatpak sandbox, say).
+func NSpid(pid int) []int {
+	b, err := os.ReadFile(filepath.Join(Root, strconv.Itoa(pid), "status"))
+	if err != nil {
+		return nil
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if rest, ok := strings.CutPrefix(line, "NSpid:"); ok {
+			var out []int
+			for _, f := range strings.Fields(rest) {
+				if n, err := strconv.Atoi(f); err == nil {
+					out = append(out, n)
+				}
+			}
+			return out
+		}
+	}
+	return nil
 }
 
 // Process describes one process.
@@ -74,6 +124,10 @@ type Process struct {
 	Cmdline string // argv joined with spaces
 	UID     int
 	Start   uint64 // start time in clock ticks since boot; with PID, a unique identity
+	// SystemExe: the executable is owned by root and not writable by group
+	// or others, as a package manager installs it. A user cannot plant a
+	// program there, so its name means something.
+	SystemExe bool
 }
 
 // ErrGone is returned for a pid that no longer exists.
@@ -99,6 +153,11 @@ func Info(pid int) (Process, error) {
 		p.Cmdline = string(bytes.TrimSpace(bytes.ReplaceAll(bytes.TrimRight(b, "\x00"), []byte{0}, []byte{' '})))
 	}
 	p.Start = startTime(dir)
+	// Stat through the exe link, so it works inside other mount namespaces.
+	var exe syscall.Stat_t
+	if syscall.Stat(filepath.Join(dir, "exe"), &exe) == nil {
+		p.SystemExe = exe.Uid == 0 && exe.Mode&0o022 == 0
+	}
 	p.Name = p.Comm
 	if p.Exe != "" {
 		p.Name = filepath.Base(p.Exe)

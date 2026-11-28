@@ -2,6 +2,8 @@ package proc
 
 import (
 	"errors"
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,14 +29,14 @@ func TestHoldersFindsThisProcess(t *testing.T) {
 	}
 	defer f.Close()
 	null := rdev(t, "/dev/null")
-	got := Holders(map[uint64]bool{null: true})
+	got := Scan(map[uint64]bool{null: true}, nil).Devices
 	if !slices.Contains(got[null], os.Getpid()) {
-		t.Errorf("Holders(/dev/null) = %v, does not include this process (%d)", got[null], os.Getpid())
+		t.Errorf("Scan(/dev/null) = %v, does not include this process (%d)", got[null], os.Getpid())
 	}
 	// Each pid is listed once however many fds it has on the device.
 	g, _ := os.Open("/dev/null")
 	defer g.Close()
-	got = Holders(map[uint64]bool{null: true})
+	got = Scan(map[uint64]bool{null: true}, nil).Devices
 	n := 0
 	for _, pid := range got[null] {
 		if pid == os.Getpid() {
@@ -49,7 +51,7 @@ func TestHoldersFindsThisProcess(t *testing.T) {
 func TestHoldersIgnoresOtherDevices(t *testing.T) {
 	f, _ := os.Open("/dev/null")
 	defer f.Close()
-	got := Holders(map[uint64]bool{rdev(t, "/dev/zero"): true})
+	got := Scan(map[uint64]bool{rdev(t, "/dev/zero"): true}, nil).Devices
 	for _, pids := range got {
 		if slices.Contains(pids, os.Getpid()) {
 			t.Error("this process reported holding /dev/zero")
@@ -175,5 +177,83 @@ func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// inodeOf returns the socket inode behind a connection's fd.
+func inodeOf(t *testing.T, c *net.UnixConn) uint64 {
+	t.Helper()
+	sc, err := c.SyscallConn()
+	must(t, err)
+	var ino uint64
+	must(t, sc.Control(func(fd uintptr) {
+		link, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", fd))
+		must(t, err)
+		var ok bool
+		if ino, ok = socketInode(link); !ok {
+			t.Fatalf("fd link %q is not a socket", link)
+		}
+	}))
+	return ino
+}
+
+func TestUnixPeersAndSocketScan(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "native")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	must(t, err)
+	defer ln.Close()
+	client, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+	must(t, err)
+	defer client.Close()
+	server, err := ln.AcceptUnix()
+	must(t, err)
+	defer server.Close()
+	clientIno, serverIno := inodeOf(t, client), inodeOf(t, server)
+
+	peers, err := UnixPeers(path)
+	must(t, err)
+	if !peers[clientIno] || peers[serverIno] || len(peers) != 1 {
+		t.Fatalf("UnixPeers = %v, want only the client end %d", peers, clientIno)
+	}
+	if other, _ := UnixPeers(path + ".other"); len(other) != 0 {
+		t.Errorf("UnixPeers(other path) = %v, want none", other)
+	}
+	if got := Scan(nil, peers).Sockets[clientIno]; got != os.Getpid() {
+		t.Errorf("Scan found the client socket in pid %d, want %d", got, os.Getpid())
+	}
+}
+
+func TestSocketInode(t *testing.T) {
+	cases := map[string]uint64{"socket:[123]": 123, "socket:[]": 0, "pipe:[5]": 0, "/dev/null": 0, "socket:[12x]": 0}
+	for in, want := range cases {
+		if got, ok := socketInode(in); got != want || ok != (want != 0) {
+			t.Errorf("socketInode(%q) = %d, %v", in, got, ok)
+		}
+	}
+}
+
+func TestNSpid(t *testing.T) {
+	ns := NSpid(os.Getpid())
+	if len(ns) == 0 || ns[len(ns)-1] == 0 || ns[0] != os.Getpid() {
+		t.Errorf("NSpid(self) = %v, want it to start with %d", ns, os.Getpid())
+	}
+	if NSpid(1<<30) != nil {
+		t.Error("NSpid(missing) is not nil")
+	}
+}
+
+func TestSystemExe(t *testing.T) {
+	self, err := Info(os.Getpid())
+	must(t, err)
+	if self.SystemExe {
+		t.Error("the test binary, in a user-owned build dir, counts as a system executable")
+	}
+	cmd := exec.Command("sleep", "5")
+	must(t, cmd.Start())
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	p, err := Info(cmd.Process.Pid)
+	must(t, err)
+	if st, err := os.Stat(p.Exe); err == nil && st.Sys().(*syscall.Stat_t).Uid == 0 && !p.SystemExe {
+		t.Errorf("%s is root-owned but not a system executable", p.Exe)
 	}
 }

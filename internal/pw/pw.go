@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -79,22 +80,54 @@ const (
 	classVideoCapture = "Stream/Input/Video"
 )
 
-// Stream is a capture stream that is running and fed by a camera or a
-// microphone.
+// Media is what a capture stream records.
+type Media uint8
+
+const (
+	Microphone Media = iota
+	Camera
+	Screen // a screencast, as from a portal on Wayland
+)
+
+// Stream is a capture stream that is running and fed by a microphone, a
+// camera or a screencast.
 type Stream struct {
-	Video  bool   // fed by a camera (Video/Source) rather than a microphone
+	Media  Media
 	Node   uint32 // global id of the stream node
 	Source string // description of the node feeding it, when linked
 
 	// SecPID is pipewire.sec.pid: the peer pid PipeWire read from the
-	// socket (SO_PEERCRED), so the kernel vouches for it. For applications
-	// that talk PulseAudio it is the pid of pipewire-pulse, not the app.
+	// socket (SO_PEERCRED), so the kernel vouches for it.
 	SecPID int
+	// Pulse: the client talks PulseAudio, through pipewire-pulse. SecPID is
+	// then pipewire-pulse's own pid, and only the self-reported fields
+	// below say which application it is.
+	Pulse bool
 
 	// Self-reported by the application; they can be anything.
 	App        string // application.name
 	Binary     string // application.process.binary
 	ClaimedPID int    // application.process.id
+}
+
+// Claim is who a PulseAudio client says it is.
+type Claim struct {
+	PID    int
+	Binary string
+}
+
+// Graph is what Watch reports.
+type Graph struct {
+	Streams []Stream
+	// Claims counts, for each claim a PulseAudio stream in Streams makes,
+	// how many PulseAudio clients make it. More clients making a claim than
+	// the named process has connections means one of them is lying.
+	Claims map[Claim]int
+}
+
+// Equal reports whether two graphs report the same thing.
+func (g Graph) Equal(o Graph) bool {
+	return slices.Equal(g.Streams, o.Streams) && maps.Equal(g.Claims, o.Claims)
 }
 
 // ErrClosed is returned when PipeWire closes the connection.
@@ -109,25 +142,25 @@ func logf(format string, args ...any) {
 	}
 }
 
-// Query connects to the PipeWire socket at path and returns the live
-// streams once the registry and the bound objects have been read in full.
-func Query(ctx context.Context, path string) ([]Stream, error) {
-	var out []Stream
+// Query connects to the PipeWire socket at path and returns the graph once
+// the registry and the bound objects have been read in full.
+func Query(ctx context.Context, path string) (Graph, error) {
+	var out Graph
 	errDone := errors.New("done")
-	err := Watch(ctx, path, func(s []Stream) error {
-		out = s
+	err := Watch(ctx, path, func(g Graph) error {
+		out = g
 		return errDone
 	})
 	if errors.Is(err, errDone) {
 		return out, nil
 	}
-	return nil, err
+	return Graph{}, err
 }
 
-// Watch connects to the PipeWire socket at path and calls fn with the live
-// streams: first once the initial state is complete, then on every change.
+// Watch connects to the PipeWire socket at path and calls fn with the
+// graph: first once the initial state is complete, then on every change.
 // It returns when ctx ends, the connection fails, or fn returns an error.
-func Watch(ctx context.Context, path string, fn func([]Stream) error) error {
+func Watch(ctx context.Context, path string, fn func(Graph) error) error {
 	c, err := dial(path)
 	if err != nil {
 		return err
@@ -135,7 +168,7 @@ func Watch(ctx context.Context, path string, fn func([]Stream) error) error {
 	return run(ctx, c, fn)
 }
 
-func run(ctx context.Context, c *conn, fn func([]Stream) error) error {
+func run(ctx context.Context, c *conn, fn func(Graph) error) error {
 	defer c.Close()
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
@@ -160,8 +193,8 @@ func run(ctx context.Context, c *conn, fn func([]Stream) error) error {
 		if !s.ready {
 			continue
 		}
-		cur := s.streams()
-		if !s.reported || !slices.Equal(cur, s.last) {
+		cur := s.graph()
+		if !s.reported || !cur.Equal(s.last) {
 			s.last, s.reported = cur, true
 			if err := fn(cur); err != nil {
 				return err
@@ -198,7 +231,7 @@ type session struct {
 	syncSeq  int32 // the seq of the outstanding sync
 	syncs    int   // completed syncs; ready after two
 	ready    bool
-	last     []Stream
+	last     Graph
 	reported bool
 }
 
@@ -425,41 +458,24 @@ func mergeProps(dst, src map[string]string) {
 	}
 }
 
-// streams returns the capture streams that are running and fed by a camera
-// or microphone, ordered by node id.
-//
-// A stream counts when at least one link into it comes from a source of the
-// right kind. That leaves out recordings of a sink monitor or of another
-// application's output, which are capture streams too. A running stream
-// with no visible links is counted, so that nothing is hidden by a graph
-// this client cannot fully see.
-func (s *session) streams() []Stream {
-	var out []Stream
+// graph returns the capture streams that are running and fed by a
+// microphone, camera or screencast, ordered by node id, with the claims
+// their PulseAudio clients make.
+func (s *session) graph() Graph {
+	g := Graph{Claims: map[Claim]int{}}
 	for id, n := range s.nodes {
 		if n.state != stateRunning || (n.class != classAudioCapture && n.class != classVideoCapture) {
 			continue
 		}
-		video := n.class == classVideoCapture
-		linked, fed := false, false
-		var source string
-		for _, l := range s.links {
-			if l.in != id {
-				continue
-			}
-			linked = true
-			if src := s.nodes[l.out]; src != nil && isSource(src.class, video) {
-				fed = true
-				source = firstNonEmpty(src.props["node.nick"], src.props["node.description"], src.props["node.name"])
-				break
-			}
-		}
-		if linked && !fed {
+		media, source, ok := s.classify(id, n)
+		if !ok {
 			continue
 		}
-		st := Stream{Video: video, Node: id, Source: source}
+		st := Stream{Media: media, Node: id, Source: source}
 		if cid, err := strconv.ParseUint(n.props["client.id"], 10, 32); err == nil {
 			if c := s.clients[uint32(cid)]; c != nil {
 				st.SecPID, _ = strconv.Atoi(c.props["pipewire.sec.pid"])
+				st.Pulse = isPulse(c)
 				st.ClaimedPID, _ = strconv.Atoi(c.props["application.process.id"])
 				st.Binary = c.props["application.process.binary"]
 				st.App = c.props["application.name"]
@@ -468,20 +484,86 @@ func (s *session) streams() []Stream {
 		if st.App == "" {
 			st.App = n.props["application.name"]
 		}
-		out = append(out, st)
+		if st.Pulse {
+			g.Claims[Claim{st.ClaimedPID, st.Binary}] = 0
+		}
+		g.Streams = append(g.Streams, st)
 	}
-	slices.SortFunc(out, func(a, b Stream) int { return cmp.Compare(a.Node, b.Node) })
-	return out
+	slices.SortFunc(g.Streams, func(a, b Stream) int { return cmp.Compare(a.Node, b.Node) })
+	for _, c := range s.clients {
+		if !isPulse(c) {
+			continue
+		}
+		pid, _ := strconv.Atoi(c.props["application.process.id"])
+		claim := Claim{pid, c.props["application.process.binary"]}
+		if _, ok := g.Claims[claim]; ok {
+			g.Claims[claim]++
+		}
+	}
+	return g
 }
 
-// isSource reports whether a node of this media class captures from a
-// camera (video) or a microphone, possibly through a filter such as echo
-// cancellation, which shows up as Audio/Source/Virtual.
-func isSource(class string, video bool) bool {
-	if video {
-		return class == "Video/Source" || strings.HasPrefix(class, "Video/Source/")
+func isPulse(c *client) bool { return c.props["client.api"] == "pipewire-pulse" }
+
+// classify says what feeds capture stream id, from the links into it.
+//
+// A microphone stream counts when a link comes from an audio source; that
+// leaves out recordings of a sink monitor or of another application's
+// output. A video stream fed by a camera counts as the camera, and one fed
+// by any other video source (a screencast portal) as the screen. A running
+// stream with no visible links is counted, as the camera or microphone, so
+// that nothing is hidden by a graph this client cannot fully see.
+func (s *session) classify(id uint32, n *node) (media Media, source string, ok bool) {
+	video := n.class == classVideoCapture
+	linked, screen := false, ""
+	for _, l := range s.links {
+		if l.in != id {
+			continue
+		}
+		linked = true
+		src := s.nodes[l.out]
+		if src == nil {
+			continue
+		}
+		desc := firstNonEmpty(src.props["node.nick"], src.props["node.description"], src.props["node.name"])
+		switch {
+		case !video && isAudioSource(src.class):
+			return Microphone, desc, true
+		case video && isCamera(src):
+			return Camera, desc, true
+		case video && isVideoSource(src.class) && screen == "":
+			screen = cmp.Or(desc, "screen")
+		}
 	}
+	switch {
+	case screen != "":
+		return Screen, screen, true
+	case !linked && video:
+		return Camera, "", true
+	case !linked:
+		return Microphone, "", true
+	}
+	return 0, "", false
+}
+
+// isAudioSource reports whether a node of this media class captures from a
+// microphone, possibly through a filter such as echo cancellation, which
+// shows up as Audio/Source/Virtual.
+func isAudioSource(class string) bool {
 	return class == "Audio/Source" || strings.HasPrefix(class, "Audio/Source/") || class == "Audio/Duplex"
+}
+
+// isVideoSource reports whether a node of this class produces video: a
+// device, or a client such as a screencast portal.
+func isVideoSource(class string) bool {
+	return class == "Video/Source" || strings.HasPrefix(class, "Video/Source/") || class == "Stream/Output/Video"
+}
+
+// isCamera reports whether a video source is a camera: a device node (v4l2
+// or libcamera), which screencasts never are.
+func isCamera(n *node) bool {
+	return isVideoSource(n.class) && n.class != "Stream/Output/Video" &&
+		(n.props["device.id"] != "" || n.props["media.role"] == "Camera")
 }
 
 func firstNonEmpty(s ...string) string {

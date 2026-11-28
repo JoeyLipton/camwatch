@@ -51,12 +51,26 @@ func SocketPath() string {
 	}
 	dir := os.Getenv("PIPEWIRE_RUNTIME_DIR")
 	if dir == "" {
-		dir = os.Getenv("XDG_RUNTIME_DIR")
-	}
-	if dir == "" {
-		dir = "/run/user/" + strconv.Itoa(os.Getuid())
+		dir = runtimeDir()
 	}
 	return filepath.Join(dir, name)
+}
+
+// PulseSocketPath returns the path PulseAudio clients connect to, which
+// pipewire-pulse serves: $PULSE_RUNTIME_PATH/native, or pulse/native in the
+// runtime dir.
+func PulseSocketPath() string {
+	if dir := os.Getenv("PULSE_RUNTIME_PATH"); dir != "" {
+		return filepath.Join(dir, "native")
+	}
+	return filepath.Join(runtimeDir(), "pulse", "native")
+}
+
+func runtimeDir() string {
+	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
+		return dir
+	}
+	return "/run/user/" + strconv.Itoa(os.Getuid())
 }
 
 func dial(path string) (*conn, error) {

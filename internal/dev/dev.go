@@ -20,13 +20,33 @@ type Kind uint8
 const (
 	Cam Kind = iota
 	Mic
+	// Screen is a screen being captured through PipeWire (a screencast
+	// portal). It has no device node.
+	Screen
 )
 
+// Kinds lists every kind, in display order.
+var Kinds = []Kind{Cam, Mic, Screen}
+
 func (k Kind) String() string {
-	if k == Cam {
+	switch k {
+	case Cam:
 		return "camera"
+	case Mic:
+		return "mic"
+	default:
+		return "screen"
 	}
-	return "mic"
+}
+
+// ParseKind is the inverse of String.
+func ParseKind(s string) (Kind, bool) {
+	for _, k := range Kinds {
+		if k.String() == s {
+			return k, true
+		}
+	}
+	return 0, false
 }
 
 // Device is a capture device node.
