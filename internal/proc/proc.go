@@ -206,6 +206,20 @@ func isAlias(dir, argv0 string) bool {
 // aliasDirs are searched for a bare argv[0].
 var aliasDirs = []string{"/usr/local/bin", "/usr/bin", "/bin", "/usr/local/sbin", "/usr/sbin"}
 
+// List returns every process /proc shows.
+func List() []Process {
+	entries, _ := os.ReadDir(Root)
+	var out []Process
+	for _, e := range entries {
+		if pid, err := strconv.Atoi(e.Name()); err == nil {
+			if p, err := Info(pid); err == nil {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
 // startTime reads field 22 of /proc/<pid>/stat. The comm field before it
 // may contain spaces and parentheses, so parsing starts after the last ')'.
 func startTime(dir string) uint64 {

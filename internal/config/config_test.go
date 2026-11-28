@@ -105,3 +105,13 @@ func TestLoad(t *testing.T) {
 		t.Errorf("Load = %+v, %v", c, err)
 	}
 }
+
+func TestRulesAndMenu(t *testing.T) {
+	c := parse(t, "expect = a b\nexpect mic = /x/c\nmenu = fuzzel\n")
+	if len(c.Rules) != 3 || c.Rules[0].Kinds != nil || c.Rules[2].Program != "/x/c" || c.Rules[2].Kinds[0] != dev.Mic || c.Menu != "fuzzel" {
+		t.Errorf("rules %+v, menu %q", c.Rules, c.Menu)
+	}
+	if _, err := Parse(strings.NewReader("menu = bemenu"), "c"); err == nil {
+		t.Error("menu = bemenu accepted")
+	}
+}

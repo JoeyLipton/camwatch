@@ -41,10 +41,21 @@ const (
 type Config struct {
 	Path   string // the file it was read from; "" when there is none
 	Notify Notify
-	Log    string // the access log's path; "" when logging is off
+	Log    string // the access log's path, or "" when logging is off
+	Menu   string // the menu program to use, or "" to find one
+	Rules  []Rule // the expect lines, as written
 
 	expect map[dev.Kind][]string
 }
+
+// Rule is one expect line.
+type Rule struct {
+	Kinds   []dev.Kind // nil means every kind
+	Program string
+}
+
+// Menus are the menu programs camwatch can use, in the order it looks for them.
+var Menus = []string{"rofi", "fuzzel", "wofi", "dmenu"}
 
 // DefaultPath is where the configuration file lives.
 func DefaultPath() string {
@@ -115,13 +126,13 @@ func (c *Config) line(text string) error {
 	}
 	switch key[0] {
 	case "expect":
-		kinds := dev.Kinds
+		kinds, only := dev.Kinds, []dev.Kind(nil)
 		if len(key) == 2 {
 			k, ok := dev.ParseKind(key[1])
 			if !ok {
 				return fmt.Errorf("unknown kind %q: use camera, mic or screen", key[1])
 			}
-			kinds = []dev.Kind{k}
+			kinds, only = []dev.Kind{k}, []dev.Kind{k}
 		} else if len(key) > 2 {
 			return errors.New(`expected "expect [camera|mic|screen] = program..."`)
 		}
@@ -133,7 +144,14 @@ func (c *Config) line(text string) error {
 			for _, k := range kinds {
 				c.expect[k] = append(c.expect[k], v)
 			}
+			c.Rules = append(c.Rules, Rule{Kinds: only, Program: v})
 		}
+		return nil
+	case "menu":
+		if len(key) != 1 || len(values) != 1 || !slices.Contains(Menus, values[0]) {
+			return fmt.Errorf("menu: use one of %s", strings.Join(Menus, ", "))
+		}
+		c.Menu = values[0]
 		return nil
 	case "notify", "log":
 		if len(key) != 1 || len(values) != 1 {
@@ -235,13 +253,17 @@ func (c Config) HasRules() bool {
 // dropped into the home directory cannot pass itself off as one by name.
 func (c Config) Expected(k dev.Kind, name, exe string, systemExe bool) bool {
 	for _, e := range c.expect[k] {
-		if filepath.IsAbs(e) {
-			if e == exe {
-				return true
-			}
-		} else if e == name && systemExe {
+		if Matches(e, name, exe, systemExe) {
 			return true
 		}
 	}
 	return false
+}
+
+// Matches reports whether the program in an expect rule matches a process.
+func Matches(program, name, exe string, systemExe bool) bool {
+	if filepath.IsAbs(program) {
+		return program == exe
+	}
+	return program == name && systemExe
 }

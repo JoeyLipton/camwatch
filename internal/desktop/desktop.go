@@ -1,5 +1,5 @@
 // Package desktop runs the programs camwatch talks to the desktop through:
-// notify-send for notifications and rofi for the menu.
+// notify-send for notifications, and rofi, fuzzel, wofi or dmenu for the menu.
 //
 // Commands started from an i3 keybinding or an i3blocks click can inherit a
 // stripped PATH and environment, so programs are also looked for in the
@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -92,25 +93,63 @@ func Notify(n Notification) {
 	}
 }
 
-// maxLines caps the menu height; rofi scrolls beyond it.
-const maxLines = 15
-
-// ErrCancelled is returned by Pick when the menu is dismissed.
+// ErrCancelled is returned by Pick when the menu is closed without a choice.
 var ErrCancelled = errors.New("cancelled")
 
-// Pick shows rows in a rofi menu and returns the index of the chosen one.
-// rofi returns the index (-format i), so rows need not be unique, and
-// rows cannot contain newlines (the caller cleans them).
-func Pick(prompt, mesg string, rows []string) (int, error) {
-	bin, err := Find("rofi")
-	if err != nil {
-		return -1, errors.New("rofi is not installed")
+// Menus are the menu programs Pick can use, in the order it looks for them.
+var Menus = []string{"rofi", "fuzzel", "wofi", "dmenu"}
+
+// Menu forces one of Menus. Empty means the first one installed.
+var Menu string
+
+// FindMenu returns the menu program Pick will use.
+func FindMenu() (name, path string, err error) {
+	names := Menus
+	if Menu != "" {
+		names = []string{Menu}
 	}
-	// -l sizes the menu to its rows instead of the theme's default height.
+	for _, n := range names {
+		if p, err := Find(n); err == nil {
+			return n, p, nil
+		}
+	}
+	if Menu != "" {
+		return "", "", errors.New(Menu + " is not installed")
+	}
+	return "", "", errors.New("no menu program found: install rofi, fuzzel, wofi or dmenu")
+}
+
+// maxLines caps the menu height. The menu scrolls past it.
+const maxLines = 15
+
+var markup = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// Pick shows rows in a menu and returns the index of the chosen one. mesg
+// is a line of plain text shown above the rows (rofi) or as the prompt.
+// Rows must not contain newlines.
+func Pick(prompt, mesg string, rows []string) (int, error) {
+	name, bin, err := FindMenu()
+	if err != nil {
+		return -1, err
+	}
 	lines := strconv.Itoa(min(max(len(rows), 1), maxLines))
-	args := []string{"-dmenu", "-i", "-no-custom", "-format", "i", "-l", lines, "-p", prompt}
+	label := prompt
 	if mesg != "" {
-		args = append(args, "-mesg", mesg)
+		label = mesg
+	}
+	var args []string
+	switch name {
+	case "rofi":
+		args = []string{"-dmenu", "-i", "-no-custom", "-format", "i", "-l", lines, "-p", prompt}
+		if mesg != "" {
+			args = append(args, "-mesg", markup.Replace(mesg))
+		}
+	case "fuzzel":
+		args = []string{"--dmenu", "--index", "--lines", lines, "--prompt", label + ": "}
+	case "wofi":
+		args = []string{"--dmenu", "--insensitive", "--lines", lines, "--prompt", label}
+	default:
+		args = []string{"-i", "-l", lines, "-p", label + ":"}
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Env = env()
@@ -124,8 +163,16 @@ func Pick(prompt, mesg string, rows []string) (int, error) {
 		}
 		return -1, err
 	}
-	i, err := strconv.Atoi(strings.TrimSpace(out.String()))
-	if err != nil || i < 0 || i >= len(rows) {
+	choice := strings.TrimSuffix(out.String(), "\n")
+	i := -1
+	if name == "rofi" || name == "fuzzel" {
+		if n, err := strconv.Atoi(choice); err == nil {
+			i = n
+		}
+	} else {
+		i = slices.Index(rows, choice) // these print the row itself
+	}
+	if i < 0 || i >= len(rows) {
 		return -1, ErrCancelled
 	}
 	return i, nil

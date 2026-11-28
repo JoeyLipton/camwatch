@@ -21,6 +21,8 @@ func fakeBin(t *testing.T, name, script string) string {
 }
 
 func TestPick(t *testing.T) {
+	Menu = "rofi"
+	t.Cleanup(func() { Menu = "" })
 	dir := fakeBin(t, "rofi", `cat > "$(dirname "$0")/stdin"; printf '%s\n' "$@" > "$(dirname "$0")/args"; echo 1`)
 	i, err := Pick("camwatch", "", []string{"a", "b", "c"})
 	if err != nil || i != 1 {
@@ -39,6 +41,8 @@ func TestPick(t *testing.T) {
 }
 
 func TestPickCancelAndOutOfRange(t *testing.T) {
+	Menu = "rofi"
+	t.Cleanup(func() { Menu = "" })
 	fakeBin(t, "rofi", "exit 1")
 	if _, err := Pick("p", "", []string{"a"}); !errors.Is(err, ErrCancelled) {
 		t.Errorf("Escape: %v, want ErrCancelled", err)
@@ -90,5 +94,36 @@ func TestFindFallsBackToStandardDirs(t *testing.T) {
 	}
 	if _, err := Find("camwatch-no-such-program"); err == nil {
 		t.Error("Find(missing): no error")
+	}
+}
+
+func TestPickOtherMenus(t *testing.T) {
+	t.Cleanup(func() { Menu = "" })
+	rows := []string{"camera · zoom", "mic · firefox"}
+	cases := []struct{ menu, script, wantArg string }{
+		{"fuzzel", "echo 1", "--index"},
+		{"wofi", "echo 'mic · firefox'", "--dmenu"},
+		{"dmenu", "echo 'mic · firefox'", "-l"},
+	}
+	for _, c := range cases {
+		Menu = c.menu
+		dir := fakeBin(t, c.menu, `printf '%s\n' "$@" > "$(dirname "$0")/args"; `+c.script)
+		i, err := Pick("camwatch", "zoom · pid 4", rows)
+		if err != nil || i != 1 {
+			t.Errorf("%s: Pick = %d, %v; want 1", c.menu, i, err)
+		}
+		args, _ := os.ReadFile(filepath.Join(dir, "args"))
+		if !strings.Contains(string(args), c.wantArg) || !strings.Contains(string(args), "zoom · pid 4") {
+			t.Errorf("%s: args %q", c.menu, args)
+		}
+	}
+	Menu = "dmenu"
+	fakeBin(t, "dmenu", "echo 'typed something else'")
+	if _, err := Pick("p", "", rows); !errors.Is(err, ErrCancelled) {
+		t.Errorf("dmenu free text: %v, want ErrCancelled", err)
+	}
+	Menu = "camwatch-no-such-menu"
+	if _, _, err := FindMenu(); err == nil || !strings.Contains(err.Error(), "not installed") {
+		t.Errorf("FindMenu(missing) = %v", err)
 	}
 }

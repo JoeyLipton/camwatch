@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"os/user"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -31,48 +34,53 @@ const (
 	exitUsage = 2
 )
 
-const helpText = `camwatch - who is using your camera, microphone and screen
+const helpText = `camwatch - see who is using your camera, microphone and screen
 
 Usage:
   camwatch [-v] [command] [options]
 
 Commands:
-  list [--json]      List the processes using the camera, microphone or
-                     screen (the default). Prints nothing when all are idle.
+  list [--json]      Show what is using the camera, mic or screen right now.
+                     This is the default. It prints nothing if all are idle.
   status [--format F]
-                     Print the status line once.
+                     Print the status bar line once.
   watch [--format F] [--no-notify]
-                     Print the status line on every change, notify, and log
-                     every start and stop. Made for a status bar; clicking an
-                     i3blocks block opens the menu.
-  menu               rofi menu: see who is using what; terminate a process.
+                     Keep running for a status bar. Prints a new line and
+                     sends a notification whenever something changes, and
+                     writes it all to the access log.
+  menu               Open a menu with the details, and an option to stop
+                     a program. Uses rofi, fuzzel, wofi or dmenu.
+  check              Show your settings and which running programs each
+                     expect rule matches.
   log                Print the access log.
   version            Show the version.
   help               Show this help.
 
 Options:
-  -v, --verbose      Log device and PipeWire events to stderr.
-  --format F         Status line format: i3blocks (pango markup with
-                     FontAwesome glyphs, the default), plain, polybar or
-                     waybar (JSON).
+  -v, --verbose      Explain what camwatch is doing, on stderr.
+  --format F         The status bar line format: i3blocks (the default),
+                     plain, polybar or waybar.
   --plain            Same as --format plain.
-  --no-notify        Do not send desktop notifications.
-  --json             List as a JSON array.
+  --no-notify        Don't send notifications.
+  --json             Print the list as JSON.
 
-Configuration, all optional, in ~/.config/camwatch/config:
-  expect = firefox zoom    Programs you expect. Anything else gets an urgent
-  expect mic = discord     notification; "expect mic|camera|screen" for one.
-  notify = all             Or unexpected (only those), or none.
-  log = off                Or a path; ~/.local/state/camwatch/access.log
-                           by default.
-See camwatch(1) for the details.
+Settings go in ~/.config/camwatch/config, and they are all optional:
+  expect = firefox zoom    Programs you expect. Anything else gets an
+                           urgent notification.
+  expect mic = discord     Expect a program for just one of camera, mic
+                           or screen.
+  notify = all             Or "unexpected" for only the urgent ones, or "none".
+  log = off                Or a path. The default is
+                           ~/.local/state/camwatch/access.log
+  menu = fuzzel            Pick the menu program instead of the first found.
+"man camwatch" has more.
 
-i3blocks:
+For i3blocks:
   [camwatch]
   command=~/.local/bin/camwatch watch
   interval=persist
 
-Exit codes: 0 success, 1 runtime error, 2 usage error.
+Exit codes: 0 means success, 1 an error, 2 a mistake in the command.
 `
 
 type options struct {
@@ -100,7 +108,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	var cfg config.Config
 	if cmd != "help" && cmd != "version" {
-		if cfg, err = config.Load(); err != nil {
+		cfg, err = config.Load()
+		desktop.Menu = cfg.Menu
+		if err != nil {
 			if cmd == "watch" {
 				// Say so in the bar, not just on a stderr nobody reads.
 				fmt.Fprintln(stdout, watch.ErrorLine(o.format, "config error, see camwatch -v watch"))
@@ -125,6 +135,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = cmdMenu(ctx, cfg, logf)
 	case "log":
 		err = cmdLog(stdout, stderr, cfg)
+	case "check":
+		cmdCheck(stdout, cfg, proc.List())
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "camwatch: %v\n", err)
@@ -141,6 +153,7 @@ func parse(args []string) (cmd string, o options, err error) {
 		"watch":   {"--format": true, "--plain": true, "--no-notify": true},
 		"menu":    {},
 		"log":     {},
+		"check":   {},
 		"help":    {},
 		"version": {},
 	}
@@ -363,7 +376,7 @@ func details(u watch.User, cfg config.Config) (back bool, err error) {
 	backRow := len(rows)
 	rows = append(rows, "back")
 
-	title := watch.Escape(watch.Describe(u))
+	title := watch.Describe(u)
 	i, err := desktop.Pick(u.Kind.String(), title, rows)
 	switch {
 	case err != nil:
@@ -392,6 +405,71 @@ func details(u watch.User, cfg config.Config) (back bool, err error) {
 	}
 	desktop.Notify(note)
 	return false, nil
+}
+
+// cmdCheck shows the settings, and which running programs each expect
+// rule matches, so it's easy to see why something counts as unexpected.
+func cmdCheck(w io.Writer, cfg config.Config, procs []proc.Process) {
+	if cfg.Path == "" {
+		fmt.Fprintf(w, "There is no config file at %s, so camwatch uses the defaults.\n\n", config.DefaultPath())
+	} else {
+		fmt.Fprintf(w, "Config file: %s\n\n", cfg.Path)
+	}
+	fmt.Fprintf(w, "Notifications: %s\n", [...]string{"all", "unexpected", "none"}[cfg.Notify])
+	logPath := cmp.Or(cfg.Log, "off")
+	fmt.Fprintf(w, "Access log:    %s\n", logPath)
+	if name, path, err := desktop.FindMenu(); err != nil {
+		fmt.Fprintf(w, "Menu:          %v\n", err)
+	} else {
+		fmt.Fprintf(w, "Menu:          %s (%s)\n", name, path)
+	}
+	if len(cfg.Rules) == 0 {
+		fmt.Fprintln(w, "\nThere are no expect rules, so nothing counts as unexpected.")
+		return
+	}
+	for _, r := range cfg.Rules {
+		kinds := "camera, mic and screen"
+		if len(r.Kinds) == 1 {
+			kinds = r.Kinds[0].String()
+		}
+		fmt.Fprintf(w, "\nexpect %s (%s)\n", r.Program, kinds)
+		matches, lookalikes := map[string]int{}, map[string]int{}
+		for _, p := range procs {
+			switch {
+			case p.Exe == "":
+			case config.Matches(r.Program, p.Name, p.Exe, p.SystemExe):
+				matches[p.Exe]++
+			case !filepath.IsAbs(r.Program) && p.Name == r.Program:
+				lookalikes[p.Exe]++
+			}
+		}
+		for _, exe := range sortedKeys(matches) {
+			fmt.Fprintf(w, "  matches %s (%s)\n", watch.Clean(exe, 200), count(matches[exe]))
+		}
+		for _, exe := range sortedKeys(lookalikes) {
+			fmt.Fprintf(w, "  won't match %s, because it isn't installed system-wide.\n", watch.Clean(exe, 200))
+			fmt.Fprintf(w, "  To expect it, use its full path.\n")
+		}
+		if len(matches)+len(lookalikes) == 0 {
+			fmt.Fprintln(w, "  nothing running matches it right now")
+		}
+	}
+}
+
+func sortedKeys(m map[string]int) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func count(n int) string {
+	if n == 1 {
+		return "1 process"
+	}
+	return strconv.Itoa(n) + " processes"
 }
 
 // cmdLog prints the access log.

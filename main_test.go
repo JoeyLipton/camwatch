@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joeylipton/camwatch/internal/config"
+	"github.com/joeylipton/camwatch/internal/proc"
 	"github.com/joeylipton/camwatch/internal/watch"
 )
 
@@ -30,6 +32,7 @@ func TestParse(t *testing.T) {
 		{[]string{"list", "--format", "plain"}, "", options{}, "unknown option"},
 		{[]string{"menu"}, "menu", options{}, ""},
 		{[]string{"log"}, "log", options{}, ""},
+		{[]string{"check"}, "check", options{}, ""},
 		{[]string{"watch", "--help"}, "help", options{}, ""},
 		{[]string{"--version"}, "version", options{}, ""},
 		{[]string{"bogus"}, "", options{}, "unknown command"},
@@ -101,5 +104,34 @@ func TestConfigErrorIsReported(t *testing.T) {
 	code := run([]string{"watch", "--plain"}, &out, &errb)
 	if code != exitError || !strings.HasPrefix(out.String(), "camwatch: config error") || !strings.Contains(errb.String(), "config:1:") {
 		t.Errorf("code %d, out %q, err %q", code, out.String(), errb.String())
+	}
+}
+
+func TestCheck(t *testing.T) {
+	cfg, err := config.Parse(strings.NewReader("expect = firefox\nexpect camera = /opt/zoom/zoom\nexpect mic = discord\n"), "/c/config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	procs := []proc.Process{
+		{Name: "firefox", Exe: "/usr/lib/firefox/firefox", SystemExe: true},
+		{Name: "firefox", Exe: "/usr/lib/firefox/firefox", SystemExe: true},
+		{Name: "firefox", Exe: "/home/me/.cache/x/firefox"},
+		{Name: "zoom", Exe: "/opt/zoom/zoom"},
+	}
+	var out bytes.Buffer
+	cmdCheck(&out, cfg, procs)
+	for _, want := range []string{
+		"Config file: /c/config",
+		"expect firefox (camera, mic and screen)\n  matches /usr/lib/firefox/firefox (2 processes)\n" +
+			"  won't match /home/me/.cache/x/firefox, because it isn't installed system-wide.",
+		"expect /opt/zoom/zoom (camera)\n  matches /opt/zoom/zoom (1 process)",
+		"expect discord (mic)\n  nothing running matches it right now",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("check output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), ";") {
+		t.Error("check output uses a semicolon")
 	}
 }
