@@ -1,0 +1,59 @@
+# Builds camwatch from the checkout this file lives in:
+#
+#   cd packaging/arch && makepkg -si
+#
+# To publish on the AUR, point `source` at the public git repository instead.
+
+pkgname=camwatch-git
+pkgver=0.1.0.r3.g1ec4a5d
+pkgrel=1
+pkgdesc='Shows which process is using your camera or microphone, for status bars'
+arch=('x86_64' 'aarch64')
+url='https://github.com/JoeyLipton/camwatch'
+license=('MIT')
+# Only the loader that relocates the position-independent binary; no libraries.
+depends=('glibc')
+makedepends=('go' 'git')
+optdepends=('pipewire: name the applications behind PipeWire streams'
+            'libnotify: desktop notifications (notify-send)'
+            'rofi: the menu'
+            'i3blocks: the status-bar light'
+            'ttf-font-awesome: the bar glyphs')
+provides=('camwatch')
+conflicts=('camwatch')
+# The binary is stripped (-s -w), so there is nothing for a -debug package.
+options=('!debug')
+source=("camwatch::git+file://${startdir}/../..")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd camwatch
+  git describe --long --tags --abbrev=7 | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+}
+
+# A static, position-independent binary; makepkg runs each function on its
+# own, so both set the same flags.
+_goenv() {
+  export CGO_ENABLED=0
+  export GOFLAGS='-buildmode=pie -trimpath -mod=readonly -modcacherw'
+}
+
+build() {
+  cd camwatch
+  _goenv
+  go build -ldflags "-s -w -X main.version=$(git describe --tags --always)" -o camwatch .
+}
+
+check() {
+  cd camwatch
+  _goenv
+  go test ./...
+}
+
+package() {
+  cd camwatch
+  install -Dm755 camwatch -t "$pkgdir/usr/bin/"
+  install -Dm644 doc/camwatch.1 -t "$pkgdir/usr/share/man/man1/"
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname/"
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+}

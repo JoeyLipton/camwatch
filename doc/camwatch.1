@@ -1,0 +1,174 @@
+.TH CAMWATCH 1 "2026-11" "camwatch 0.2.0" "User Commands"
+.SH NAME
+camwatch \- show which process is using the camera or microphone
+.SH SYNOPSIS
+.B camwatch
+.RB [ \-v ]
+.RI [ command " [" options ]]
+.SH DESCRIPTION
+.B camwatch
+reports which processes are using the camera and the microphone.
+It runs as a status-bar light that is empty while both are idle and names
+the process the moment one goes live, sends a desktop notification when
+that changes, and offers a
+.BR rofi (1)
+menu for a closer look.
+.PP
+It never opens a camera or microphone itself, and polls nothing: it waits
+for the kernel to report opens and closes of the device nodes, and for
+PipeWire to report changes to its graph.
+.SH COMMANDS
+.TP
+.BR list " [" \-\-json ]
+List the processes using the camera or microphone: kind, process id, name
+and how the device is reached.
+Prints nothing when both are idle.
+This is the default command.
+.TP
+.BR status " [" \-\-plain ]
+Print the status line once.
+.TP
+.BR watch " [" \-\-plain "] [" \-\-no\-notify ]
+Print the status line, then a new one every time it changes, and send a
+notification when the users of the camera or microphone change.
+Made for an
+.BR i3blocks (1)
+block with
+.BR interval=persist ;
+a click on the block, which i3blocks writes to standard input, opens the
+menu.
+When standard input is a pipe and reaches end of file, which happens when
+i3blocks exits,
+.B watch
+exits too.
+.TP
+.B menu
+Show who is using what in a rofi menu.
+Choosing a process shows its executable, command line and how it reaches
+the device, and offers to terminate it with SIGTERM after a confirmation.
+That offer is only made for processes whose id comes from the kernel and
+that belong to you.
+.TP
+.B version
+Print the version.
+.TP
+.B help
+Print a short help text.
+.SH OPTIONS
+.TP
+.BR \-v ", " \-\-verbose
+Log every open and close of a device node, and PipeWire connection
+problems, to standard error.
+.TP
+.B \-\-plain
+Print the status line as plain text,
+.RB \(lq "[CAM] zoom [MIC] firefox +1" \(rq,
+instead of pango markup with FontAwesome glyphs.
+.TP
+.B \-\-no\-notify
+Do not send desktop notifications.
+.TP
+.B \-\-json
+Print the list as a JSON array of objects with the keys
+.BR kind ,
+.BR name ,
+.BR pid ,
+.BR exe ,
+.BR via ,
+.BR source ,
+.B verified
+and
+.BR hidden .
+.TP
+.BR \-h ", " \-\-help
+Same as
+.BR help .
+.TP
+.B \-\-version
+Same as
+.BR version .
+.SH STATUS LINE
+The line lists the camera users, then the microphone users, by name; a
+second and further distinct names show as
+.RB \(lq +N \(rq.
+It is empty while nothing is live.
+.PP
+A process camwatch cannot inspect, such as one running as root or as
+another user, shows as
+.BR ? .
+.SH HOW NAMES ARE FOUND
+Processes holding a device node open are found in
+.IR /proc/*/fd
+and named after their executable,
+.IR /proc/ pid /exe ,
+which they cannot change.
+Their argv[0] is used instead only when it resolves to the same file.
+.PP
+Applications that reach a device through PipeWire are found in the
+PipeWire graph: a recording stream counts while it is running and fed by a
+camera or microphone.
+Native PipeWire clients are named from the process id PipeWire read from
+the socket.
+PulseAudio clients, through pipewire-pulse, only have the process id they
+report themselves; it is checked against
+.I /proc
+and marked
+.RI \(lq self-reported \(rq
+when the check fails.
+.PP
+Opens and closes of each device node are counted as well.
+When a device is open but held by no process camwatch can see, it is
+reported as
+.BR ? ,
+with a critical notification.
+.SH I3BLOCKS
+.EX
+[camwatch]
+command=~/.local/bin/camwatch watch
+interval=persist
+.EE
+.PP
+The glyphs need FontAwesome 4 or a Nerd Font, and the colours need
+.BR markup=pango .
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+A runtime error.
+.TP
+.B 2
+A usage error.
+.SH ENVIRONMENT
+.TP
+.BR PIPEWIRE_REMOTE ", " PIPEWIRE_RUNTIME_DIR ", " XDG_RUNTIME_DIR
+Locate the PipeWire socket, as for libpipewire.
+.TP
+.B DBUS_SESSION_BUS_ADDRESS
+Passed to
+.BR notify-send (1);
+filled in from
+.I $XDG_RUNTIME_DIR/bus
+when missing.
+.SH FILES
+.TP
+.IR /dev/video* ", " /dev/snd/pcm*c
+The camera and microphone device nodes that are watched.
+.SH BUGS
+A device opened and closed within about 20 milliseconds is not reported.
+If a process camwatch can see holds a device, a hidden one holding it too
+is not flagged.
+Every
+.I /dev/video*
+node counts as a camera.
+.PP
+Report bugs at
+.UR https://github.com/JoeyLipton/camwatch/issues
+.UE .
+.SH SEE ALSO
+.BR i3blocks (1),
+.BR rofi (1),
+.BR notify-send (1),
+.BR pipewire (1),
+.BR fuser (1)

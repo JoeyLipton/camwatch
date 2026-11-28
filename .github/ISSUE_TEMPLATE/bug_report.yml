@@ -1,0 +1,37 @@
+name: Bug report
+description: Something in camwatch does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and output
+      description: |
+        The command you ran and its output. `camwatch -v list` (or `camwatch -v watch`
+        while you use the camera or microphone) logs what camwatch sees, which
+        usually shows where it went wrong.
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: camwatch version
+      description: Output of `camwatch --version`.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distribution, PipeWire and status bar
+      description: For example "Arch Linux, PipeWire 1.6, i3blocks 1.5".
+  - type: input
+    id: app
+    attributes:
+      label: Application involved
+      description: The program using the camera or microphone, if any (browser, Zoom, OBS, ...).

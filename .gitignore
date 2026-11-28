@@ -5,6 +5,10 @@
 *.out
 coverage.*
 
+# makepkg output
+/packaging/arch/*
+!/packaging/arch/PKGBUILD
+
 # Editor / OS noise
 .idea/
 .vscode/

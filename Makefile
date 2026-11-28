@@ -35,12 +35,14 @@ fmt-check:
 	@unformatted="$$(gofmt -l .)"; \
 	if [ -n "$$unformatted" ]; then echo "needs gofmt:"; echo "$$unformatted"; exit 1; fi
 
-## install: install camwatch into $(DESTDIR)$(PREFIX)/bin (default ~/.local/bin)
+## install: install camwatch and its man page under $(DESTDIR)$(PREFIX) (default ~/.local)
 install: build
 	install -Dm755 $(BINARY) $(DESTDIR)$(PREFIX)/bin/$(BINARY)
+	install -Dm644 doc/camwatch.1 $(DESTDIR)$(PREFIX)/share/man/man1/camwatch.1
 
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/$(BINARY)
+	rm -f $(DESTDIR)$(PREFIX)/share/man/man1/camwatch.1
 
 clean:
 	rm -f $(BINARY)

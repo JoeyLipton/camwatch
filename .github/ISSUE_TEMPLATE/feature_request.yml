@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest something camwatch should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The task or setup this is about, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: How you imagine camwatch supporting it (a command, a flag, an output format, ...).
