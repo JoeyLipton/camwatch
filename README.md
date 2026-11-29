@@ -51,7 +51,7 @@ Download the file for your computer from the
 (`x86_64` for most PCs, `aarch64` for ARM machines like a Raspberry Pi):
 
 ```sh
-version=v0.2.0
+version=v1.0.0
 arch=x86_64
 name="camwatch-${version}-${arch}-linux"
 curl -LO "https://github.com/JoeyLipton/camwatch/releases/download/${version}/${name}.tar.gz"

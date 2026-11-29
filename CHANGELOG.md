@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 1.0.0 (2026-11-28)
+
+The first stable release. From here on, the commands, the config file, the
+log format and the JSON output won't change in ways that break your setup
+during 1.x.
 
 - The menu now works with fuzzel, wofi and dmenu, not just rofi. camwatch
   uses the first one it finds, or the one you pick with `menu = ...` in the
